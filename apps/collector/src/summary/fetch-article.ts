@@ -103,7 +103,10 @@ export async function fetchArticleHtml(
  * Returns null when the runtime cannot decode the declared charset.
  */
 function decodeHtml(bytes: Uint8Array, contentType: string): string | null {
-  const head = new TextDecoder("latin1").decode(bytes.subarray(0, 1024));
+  // Like the HTML encoding prescan, ignore declarations inside comments.
+  const head = new TextDecoder("latin1")
+    .decode(bytes.subarray(0, 1024))
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "");
   const label =
     /charset\s*=\s*["']?([\w.:-]+)/i.exec(contentType)?.[1] ??
     /<meta[^>]+charset\s*=\s*["']?([\w.:-]+)/i.exec(head)?.[1] ??

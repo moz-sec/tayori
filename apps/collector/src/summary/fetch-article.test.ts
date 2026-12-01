@@ -144,6 +144,14 @@ describe("fetchArticleHtml", () => {
     expect(result.ok && result.html.endsWith("日本")).toBe(true);
   });
 
+  it("ignores a charset declared inside an HTML comment", async () => {
+    const body = '<!-- <meta charset="x-made-up"> --><meta charset="utf-8"><p>日本</p>';
+    const { fetcher } = scripted([{ status: 200, headers: { "content-type": "text/html" }, body }]);
+    const result = await fetchArticleHtml("https://example.com/a", fetcher);
+    expect(result).toMatchObject({ ok: true });
+    expect(result.ok && result.html.endsWith("<p>日本</p>")).toBe(true);
+  });
+
   it("refuses a charset the runtime cannot decode", async () => {
     const { fetcher } = scripted([
       { status: 200, headers: { "content-type": "text/html; charset=x-made-up" }, body: "abc" },
