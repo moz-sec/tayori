@@ -611,3 +611,88 @@ test("小さい画面でもサイドバーをスクロールして収集設定�
   await settings.click();
   await expect(page.getByRole("dialog", { name: "設定", exact: true })).toBeVisible();
 });
+
+test.describe("記事のAI要約", () => {
+  const summary = (status: string, extra: Record<string, unknown> = {}) => ({
+    status,
+    summary: status === "done" ? "- 要点の1行目\n- 要点の2行目" : null,
+    sourceKind: status === "done" ? "full" : null,
+    errorCode: null,
+    stale: false,
+    requestedAt: "2026-12-01T00:00:00.000Z",
+    completedAt: null,
+    ...extra,
+  });
+  const firstCard = (page: import("@playwright/test").Page) => page.locator("article").first();
+
+  test("要約を依頼すると作成中を経て本文を表示する", async ({ page }) => {
+    let polls = 0;
+    await page.route("**/api/v1/articles/*/summary", async (route) => {
+      if (route.request().method() === "POST")
+        return route.fulfill({ status: 202, json: { data: summary("queued") } });
+      polls++;
+      return route.fulfill({ json: { data: summary(polls < 2 ? "running" : "done") } });
+    });
+    const card = firstCard(page);
+    await card.getByRole("button", { name: "要約する" }).click();
+    await expect(card.getByRole("button", { name: "要約を作成中…" })).toBeDisabled();
+    await expect(card.getByText("要約を作成しています。")).toBeVisible();
+    await expect(card.getByText("- 要点の1行目")).toBeVisible({ timeout: 15_000 });
+    await expect(card.getByRole("button", { name: "要約を隠す" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
+  test("要約に含まれるHTMLはリンクにせず文字として表示する", async ({ page }) => {
+    const html = '<a href="https://example.com">x</a>';
+    await page.route("**/api/v1/articles/*/summary", (route) =>
+      route.fulfill({ status: 202, json: { data: summary("done", { summary: html }) } }),
+    );
+    const card = firstCard(page);
+    await card.getByRole("button", { name: "要約する" }).click();
+    await expect(card.getByText(html)).toBeVisible();
+    await expect(card.locator('a[href="https://example.com"]')).toHaveCount(0);
+  });
+
+  test("上限に達したときは文言を出し、作成中にしない", async ({ page }) => {
+    await page.route("**/api/v1/articles/*/summary", (route) =>
+      route.fulfill({ status: 429, json: { error: { code: "AI_DAILY_LIMIT" } } }),
+    );
+    const card = firstCard(page);
+    await card.getByRole("button", { name: "要約する" }).click();
+    await expect(card.getByRole("alert")).toContainText("今日のAI要約の上限に達しました。");
+    await expect(card.getByRole("button", { name: "要約する" })).toBeEnabled();
+  });
+
+  test("ページを取得できなかったときは理由と再試行の案内を出す", async ({ page }) => {
+    await page.route("**/api/v1/articles/*/summary", (route) =>
+      route.fulfill({
+        status: 202,
+        json: { data: summary("failed", { errorCode: "FETCH_HTTP_ERROR" }) },
+      }),
+    );
+    const card = firstCard(page);
+    await card.getByRole("button", { name: "要約する" }).click();
+    await expect(card.getByRole("alert")).toContainText("記事のページを取得できませんでした。");
+    await expect(card.getByRole("alert")).toContainText("「要約する」でもう一度試せます。");
+  });
+
+  test("キーボードで要約を開閉できる", async ({ page }) => {
+    await page.route("**/api/v1/articles/*/summary", (route) =>
+      route.fulfill({ status: 202, json: { data: summary("done") } }),
+    );
+    const card = firstCard(page);
+    await card.getByRole("button", { name: "要約する" }).focus();
+    await page.keyboard.press("Enter");
+    const toggle = card.getByRole("button", { name: "要約を隠す" });
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    await expect(card.getByRole("button", { name: "要約を表示" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await expect(card.getByText("- 要点の1行目")).toBeHidden();
+  });
+});
