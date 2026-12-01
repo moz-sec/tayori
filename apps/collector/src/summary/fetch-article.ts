@@ -106,7 +106,9 @@ function decodeHtml(bytes: Uint8Array, contentType: string): string | null {
   // Like the HTML encoding prescan, ignore declarations inside comments.
   const head = new TextDecoder("latin1")
     .decode(bytes.subarray(0, 1024))
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+    // -{2} instead of a literal "<!--": that sequence opens an HTML-like comment in
+    // JavaScript's legacy grammar, and some parsers (Semgrep in CI) stop there.
+    .replace(/<!-{2}[\s\S]*?(?:-{2}>|$)/g, "");
   const label =
     /charset\s*=\s*["']?([\w.:-]+)/i.exec(contentType)?.[1] ??
     /<meta[^>]+charset\s*=\s*["']?([\w.:-]+)/i.exec(head)?.[1] ??

@@ -669,7 +669,7 @@ api.post("/articles/:id/summary", async (c) => {
   }
 
   try {
-    await c.env.JOBS.send({ schemaVersion: 1, type: "summarize", articleId: id });
+    await c.env.JOBS.send({ schemaVersion: 1, type: "summarize", articleId: id, requestedAt: now });
   } catch {
     await db.batch([
       db

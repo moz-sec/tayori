@@ -79,9 +79,11 @@ export default {
         if (value.type === "tick") {
           await processTick(env, value.scheduledAt, value.cursor);
         } else if (value.type === "summarize") {
-          await processSummarize(env, value.articleId, {
-            allowRunningRetry: message.attempts > 1,
-          });
+          await processSummarize(
+            env,
+            { articleId: value.articleId, requestedAt: value.requestedAt },
+            { allowRunningRetry: message.attempts > 1 },
+          );
         } else {
           try {
             await processFetch(env, value.jobId, message.attempts > 1);
@@ -118,7 +120,9 @@ function isQueueMessage(value: unknown): value is QueueMessage {
         message.jobId.length <= 100) ||
       (message.type === "summarize" &&
         typeof message.articleId === "string" &&
-        message.articleId.length <= 100))
+        message.articleId.length <= 100 &&
+        Number.isSafeInteger(message.requestedAt) &&
+        Number(message.requestedAt) >= 0))
   );
 }
 

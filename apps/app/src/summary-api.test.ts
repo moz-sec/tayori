@@ -68,7 +68,9 @@ describe("POST /articles/:id/summary", () => {
       data: { status: "queued", summary: null, stale: false, errorCode: null },
     });
     expect(row()).toMatchObject({ status: "queued", requested_at: NOW });
-    expect(sent).toEqual([{ schemaVersion: 1, type: "summarize", articleId: "a" }]);
+    expect(sent).toEqual([
+      { schemaVersion: 1, type: "summarize", articleId: "a", requestedAt: NOW },
+    ]);
     expect(usage()).toEqual({ q: 4, n: SUMMARY_NEURON_RESERVATION });
   });
 
@@ -94,6 +96,24 @@ describe("POST /articles/:id/summary", () => {
     expect(response.status).toBe(202);
     expect(row()).toMatchObject({ status: "queued", requested_at: NOW, lease_until: null });
     expect(sent).toHaveLength(1);
+  });
+
+  it("returns the reservation of a lost queued request on its own day when requested again", async () => {
+    const yesterday = NOW - 86_400;
+    db.sqlite.exec(`
+      INSERT INTO daily_usage(day_utc, reserved_ai_neurons) VALUES ('2026-11-30', ${SUMMARY_NEURON_RESERVATION});
+      INSERT INTO article_summaries(article_id, status, requested_at) VALUES ('a', 'queued', ${yesterday});
+    `);
+    expect((await post()).status).toBe(202);
+    const day = (d: string) =>
+      db.sqlite
+        .prepare("SELECT reserved_ai_neurons AS n FROM daily_usage WHERE day_utc = ?")
+        .get(d);
+    expect(day("2026-11-30")).toEqual({ n: 0 });
+    expect(day(DAY)).toEqual({ n: SUMMARY_NEURON_RESERVATION });
+    expect(sent).toEqual([
+      { schemaVersion: 1, type: "summarize", articleId: "a", requestedAt: NOW },
+    ]);
   });
 
   it("regenerates a finished summary", async () => {

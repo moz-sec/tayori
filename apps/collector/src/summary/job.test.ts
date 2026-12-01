@@ -17,7 +17,7 @@ function seed(status = "queued") {
     INSERT INTO item_keys(id, source_id, key_hash, first_seen_at) VALUES ('a', 's', 'h', 1);
     INSERT INTO articles(id, title, url, first_seen_at, expires_at, content_hash)
       VALUES ('a', 'A', 'https://example.com/a', 1, ${NOW + 86400}, 'hash-1');
-    INSERT INTO article_summaries(article_id, status, requested_at) VALUES ('a', '${status}', ${NOW - 10});
+    INSERT INTO article_summaries(article_id, status, requested_at) VALUES ('a', '${status}', ${REQUESTED_AT});
     INSERT INTO daily_usage(day_utc, reserved_ai_neurons) VALUES ('${DAY}', ${SUMMARY_NEURON_RESERVATION});
   `);
 }
@@ -49,8 +49,18 @@ const reserved = () =>
       .get(DAY) as { n: number }
   ).n;
 
-const run = (ai: Ai, fetcher: typeof fetch, allowRunningRetry = false) =>
-  processSummarize({ DB: db.binding, AI: ai }, "a", { fetcher, now: NOW, allowRunningRetry });
+const REQUESTED_AT = NOW - 10;
+const run = (
+  ai: Ai,
+  fetcher: typeof fetch,
+  allowRunningRetry = false,
+  requestedAt = REQUESTED_AT,
+) =>
+  processSummarize(
+    { DB: db.binding, AI: ai },
+    { articleId: "a", requestedAt },
+    { fetcher, now: NOW, allowRunningRetry },
+  );
 
 beforeEach(() => {
   db = sqliteD1();
@@ -139,6 +149,18 @@ describe("processSummarize", () => {
     seed();
     await run(aiThrowing("3040: Capacity temporarily exceeded"), htmlFetcher(page(paragraph)));
     expect(summaryRow()).toMatchObject({ status: "failed", error_code: "AI_ERROR" });
+  });
+
+  it("ignores a redelivered message from an earlier request of the same article", async () => {
+    seed("running");
+    let called = false;
+    const fetcher = (async () => {
+      called = true;
+      return new Response("");
+    }) as typeof fetch;
+    await run(aiReturning({ response: "- 要点" }), fetcher, true, REQUESTED_AT - 3600);
+    expect(called).toBe(false);
+    expect(summaryRow()).toMatchObject({ status: "running" });
   });
 
   it("does nothing for a summary that is not queued", async () => {

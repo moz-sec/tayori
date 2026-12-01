@@ -35,3 +35,12 @@ BEGIN
   UPDATE daily_usage SET reserved_ai_neurons = MAX(0, reserved_ai_neurons - 135)
   WHERE day_utc = strftime('%Y-%m-%d', OLD.requested_at, 'unixepoch');
 END;
+
+-- A lost queued summary requested again before the tick marks it TIMEOUT stays queued,
+-- so the trigger above does not fire; return the earlier request's reservation here.
+CREATE TRIGGER article_summaries_refund_rerequested AFTER UPDATE OF requested_at ON article_summaries
+WHEN OLD.status = 'queued' AND NEW.status = 'queued' AND NEW.requested_at <> OLD.requested_at
+BEGIN
+  UPDATE daily_usage SET reserved_ai_neurons = MAX(0, reserved_ai_neurons - 135)
+  WHERE day_utc = strftime('%Y-%m-%d', OLD.requested_at, 'unixepoch');
+END;

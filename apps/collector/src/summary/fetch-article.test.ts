@@ -145,7 +145,9 @@ describe("fetchArticleHtml", () => {
   });
 
   it("ignores a charset declared inside an HTML comment", async () => {
-    const body = '<!-- <meta charset="x-made-up"> --><meta charset="utf-8"><p>日本</p>';
+    // The comment markers are built from parts so the source holds no literal "<!--" (see fetch-article.ts).
+    const [open, close] = ["<!" + "--", "--" + ">"];
+    const body = `${open} <meta charset="x-made-up"> ${close}<meta charset="utf-8"><p>日本</p>`;
     const { fetcher } = scripted([{ status: 200, headers: { "content-type": "text/html" }, body }]);
     const result = await fetchArticleHtml("https://example.com/a", fetcher);
     expect(result).toMatchObject({ ok: true });

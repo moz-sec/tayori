@@ -25,18 +25,22 @@ const dayOf = (unixSeconds: number) => new Date(unixSeconds * 1000).toISOString(
  */
 export async function processSummarize(
   env: SummaryEnv,
-  articleId: string,
+  request: { articleId: string; requestedAt: number },
   deps: Deps = {},
 ): Promise<void> {
+  const { articleId } = request;
   const now = deps.now ?? Math.floor(Date.now() / 1000);
   const leaseUntil = now + SUMMARY_LEASE_SECONDS;
+  // requested_at identifies the request: a late message of an earlier request
+  // must not take over the row of a newer one.
   const claimed = await env.DB.prepare(
     `UPDATE article_summaries SET status = 'running', lease_until = ?
-     WHERE article_id = ? AND (status = 'queued' OR (? AND status = 'running'))
+     WHERE article_id = ? AND requested_at = ?
+       AND (status = 'queued' OR (? AND status = 'running'))
        AND EXISTS (SELECT 1 FROM articles WHERE id = ?)
      RETURNING requested_at`,
   )
-    .bind(leaseUntil, articleId, deps.allowRunningRetry ? 1 : 0, articleId)
+    .bind(leaseUntil, articleId, request.requestedAt, deps.allowRunningRetry ? 1 : 0, articleId)
     .first<{ requested_at: number }>();
   if (!claimed) return;
   // The reservation was taken on the request's UTC day; settle against that day.

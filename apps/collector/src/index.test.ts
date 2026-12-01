@@ -692,13 +692,28 @@ describe("article summary jobs", () => {
       vi.fn(async () => new Response(body, { headers: { "content-type": "text/html" } })),
     );
     env.AI = { run: vi.fn(async () => ({ response: "- 要点" })) } as unknown as Ai;
-    await deliver({ schemaVersion: 1, type: "summarize", articleId: "sum-a" });
+    await deliver({
+      schemaVersion: 1,
+      type: "summarize",
+      articleId: "sum-a",
+      requestedAt: Math.floor(now / 1000) - 10,
+    });
     expect(status()).toEqual({ status: "done", error_code: null });
   });
 
   it("rejects a summarize message without a valid article id", async () => {
     await expect(
-      deliver({ schemaVersion: 1, type: "summarize", articleId: "x".repeat(101) }),
+      deliver({ schemaVersion: 1, type: "summarize", articleId: "x".repeat(101), requestedAt: 1 }),
+    ).rejects.toThrow("Invalid queue message");
+  });
+
+  it("rejects a summarize message without the request time", async () => {
+    await expect(
+      deliver({
+        schemaVersion: 1,
+        type: "summarize",
+        articleId: "sum-a",
+      } as unknown as QueueMessage),
     ).rejects.toThrow("Invalid queue message");
   });
 
