@@ -2,7 +2,11 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { swaggerUI } from "@hono/swagger-ui";
 import {
   DEFAULT_RETENTION_DAYS,
+  MAX_AI_NEURONS_PER_DAY,
   MAX_QUEUE_OPERATIONS_PER_DAY,
+  SUMMARY_MODEL,
+  SUMMARY_NEURON_RESERVATION,
+  SUMMARY_PROMPT_VERSION,
   normalizeFeedUrl,
 } from "@tayori/shared";
 import type { QueueMessage } from "@tayori/shared";
@@ -62,11 +66,28 @@ type ArticleRow = {
   starred: number;
   read_later: number;
   version: number;
+  summary_status: SummaryRow["status"] | null;
 };
+
+type SummaryRow = {
+  status: "queued" | "running" | "done" | "failed";
+  summary: string | null;
+  model: string | null;
+  prompt_version: number | null;
+  source_kind: "full" | "partial" | null;
+  content_hash: string | null;
+  error_code: string | null;
+  requested_at: number;
+  completed_at: number | null;
+  article_hash: string | null;
+};
+
+/** Queue operations reserved per summary request (send plus delivery), as for fetch jobs. */
+const SUMMARY_QUEUE_RESERVATION = 4;
 
 class ApiError extends Error {
   constructor(
-    readonly status: 400 | 404 | 409 | 413 | 415,
+    readonly status: 400 | 404 | 409 | 413 | 415 | 429 | 503,
     readonly code: string,
   ) {
     super(code);
@@ -504,8 +525,9 @@ api.get("/articles", async (c) => {
     `SELECT a.id, s.id AS source_id, s.title AS source_title, a.title, a.url, a.author,
        a.summary_text, a.published_at, a.first_seen_at, a.expires_at, a.read_at,
        a.starred, a.read_later,
-       a.version
+       a.version, sm.status AS summary_status
      FROM articles a JOIN item_keys k ON k.id = a.id JOIN sources s ON s.id = k.source_id
+     LEFT JOIN article_summaries sm ON sm.article_id = a.id
      WHERE ${where.join(" AND ")}
      ORDER BY COALESCE(a.published_at, a.first_seen_at) DESC, a.id DESC LIMIT ?`,
   )
@@ -569,6 +591,96 @@ api.patch("/articles/:id", async (c) => {
   }
   const row = await loadArticle(c.env.DB, id);
   return c.json({ data: articleDto(row!) });
+});
+
+api.get("/articles/:id/summary", async (c) => {
+  const id = c.req.param("id");
+  if (!(await loadArticle(c.env.DB, id))) throw new ApiError(404, "ARTICLE_NOT_FOUND");
+  const row = await loadSummary(c.env.DB, id);
+  return c.json({ data: row ? summaryDto(row) : null });
+});
+
+/** Requests a summary; an in-flight request is returned as is, a finished one is regenerated. */
+api.post("/articles/:id/summary", async (c) => {
+  const db = c.env.DB;
+  const id = c.req.param("id");
+  if (!(await loadArticle(db, id))) throw new ApiError(404, "ARTICLE_NOT_FOUND");
+  const current = await loadSummary(db, id);
+  if (current && (current.status === "queued" || current.status === "running"))
+    return c.json({ data: summaryDto(current) }, 200);
+
+  const now = unixNow();
+  const paused = await db
+    .prepare("SELECT value FROM app_state WHERE key = 'ai_paused_until'")
+    .first<{ value: string }>();
+  if (paused && Number(paused.value) > now) {
+    c.header("Retry-After", String(Number(paused.value) - now));
+    throw new ApiError(429, "AI_DAILY_LIMIT");
+  }
+
+  const day = new Date(now * 1000).toISOString().slice(0, 10);
+  const reserved = await db
+    .prepare(
+      `INSERT INTO daily_usage(day_utc, reserved_queue_ops, reserved_ai_neurons) VALUES (?, ?, ?)
+       ON CONFLICT(day_utc) DO UPDATE SET
+         reserved_queue_ops = daily_usage.reserved_queue_ops + excluded.reserved_queue_ops,
+         reserved_ai_neurons = daily_usage.reserved_ai_neurons + excluded.reserved_ai_neurons
+       WHERE daily_usage.reserved_queue_ops + excluded.reserved_queue_ops <= ?
+         AND daily_usage.reserved_ai_neurons + excluded.reserved_ai_neurons <= ?
+       RETURNING day_utc`,
+    )
+    .bind(
+      day,
+      SUMMARY_QUEUE_RESERVATION,
+      SUMMARY_NEURON_RESERVATION,
+      MAX_QUEUE_OPERATIONS_PER_DAY,
+      MAX_AI_NEURONS_PER_DAY,
+    )
+    .first<{ day_utc: string }>();
+  if (!reserved) {
+    const usage = await db
+      .prepare("SELECT reserved_ai_neurons FROM daily_usage WHERE day_utc = ?")
+      .bind(day)
+      .first<{ reserved_ai_neurons: number }>();
+    c.header("Retry-After", String(secondsUntilNextUtcDay(Date.now())));
+    const aiFull =
+      (usage?.reserved_ai_neurons ?? 0) + SUMMARY_NEURON_RESERVATION > MAX_AI_NEURONS_PER_DAY;
+    throw new ApiError(429, aiFull ? "AI_DAILY_LIMIT" : "QUEUE_DAILY_LIMIT");
+  }
+
+  // A concurrent request may have queued it between the read above and here.
+  const claimed = await db
+    .prepare(
+      `INSERT INTO article_summaries(article_id, status, requested_at) VALUES (?, 'queued', ?)
+       ON CONFLICT(article_id) DO UPDATE SET status = 'queued', error_code = NULL, lease_until = NULL,
+         requested_at = excluded.requested_at, completed_at = NULL
+       WHERE article_summaries.status NOT IN ('queued', 'running')
+       RETURNING article_id`,
+    )
+    .bind(id, now)
+    .first<{ article_id: string }>();
+  if (!claimed) {
+    await releaseSummaryBudget(db, day).run();
+    const latest = await loadSummary(db, id);
+    return c.json({ data: latest ? summaryDto(latest) : null }, 200);
+  }
+
+  try {
+    await c.env.JOBS.send({ schemaVersion: 1, type: "summarize", articleId: id });
+  } catch {
+    await db.batch([
+      db
+        .prepare(
+          "UPDATE article_summaries SET status = 'failed', error_code = 'QUEUE_SEND_FAILED', completed_at = ? WHERE article_id = ?",
+        )
+        .bind(now, id),
+      releaseSummaryBudget(db, day),
+    ]);
+    console.error({ event: "summary_dispatch", outcome: "failed", errorCode: "QUEUE_SEND_FAILED" });
+    throw new ApiError(503, "QUEUE_SEND_FAILED");
+  }
+  const row = await loadSummary(db, id);
+  return c.json({ data: summaryDto(row!) }, 202);
 });
 
 api.post("/articles/read", async (c) => {
@@ -757,8 +869,9 @@ async function loadArticle(db: D1Database, id: string): Promise<ArticleRow | nul
       `SELECT a.id, s.id AS source_id, s.title AS source_title, a.title, a.url, a.author,
        a.summary_text, a.published_at, a.first_seen_at, a.expires_at, a.read_at,
        a.starred, a.read_later,
-       a.version
+       a.version, sm.status AS summary_status
      FROM articles a JOIN item_keys k ON k.id = a.id JOIN sources s ON s.id = k.source_id
+     LEFT JOIN article_summaries sm ON sm.article_id = a.id
      WHERE a.id = ? AND (a.expires_at > ? OR a.starred = 1 OR a.read_later = 1)`,
     )
     .bind(id, unixNow())
@@ -784,7 +897,48 @@ function articleDto(row: ArticleRow) {
     readLater: Boolean(row.read_later),
     saved,
     version: row.version,
+    summaryStatus: row.summary_status ?? null,
   };
+}
+
+function summaryDto(row: SummaryRow) {
+  const stale =
+    row.status === "done" &&
+    (row.content_hash !== row.article_hash ||
+      row.model !== SUMMARY_MODEL ||
+      row.prompt_version !== SUMMARY_PROMPT_VERSION);
+  return {
+    status: row.status,
+    summary: row.summary,
+    sourceKind: row.source_kind,
+    errorCode: row.error_code,
+    stale,
+    requestedAt: new Date(row.requested_at * 1000).toISOString(),
+    completedAt: row.completed_at ? new Date(row.completed_at * 1000).toISOString() : null,
+  };
+}
+
+async function loadSummary(db: D1Database, articleId: string): Promise<SummaryRow | null> {
+  return await db
+    .prepare(
+      `SELECT sm.status, sm.summary, sm.model, sm.prompt_version, sm.source_kind, sm.content_hash,
+         sm.error_code, sm.requested_at, sm.completed_at, a.content_hash AS article_hash
+       FROM article_summaries sm JOIN articles a ON a.id = sm.article_id
+       WHERE sm.article_id = ?`,
+    )
+    .bind(articleId)
+    .first<SummaryRow>();
+}
+
+/** Returns Queue and AI budget taken by a summary request that will not run. */
+function releaseSummaryBudget(db: D1Database, day: string): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE daily_usage SET reserved_queue_ops = MAX(0, reserved_queue_ops - ?),
+         reserved_ai_neurons = MAX(0, reserved_ai_neurons - ?)
+       WHERE day_utc = ?`,
+    )
+    .bind(SUMMARY_QUEUE_RESERVATION, SUMMARY_NEURON_RESERVATION, day);
 }
 
 /** Exposes the configuration generation so clients can detect edits made after opening a dialog. */
