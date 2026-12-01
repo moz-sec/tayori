@@ -2,6 +2,11 @@ import { LuMail, LuStar } from "react-icons/lu";
 import type { Article } from "../types";
 import { formatDate } from "../lib/format";
 import type { ArticleEmptyState } from "../lib/article-empty-state";
+import {
+  ArticleSummaryButton,
+  ArticleSummaryPanel,
+  useArticleSummaryControls,
+} from "./ArticleSummary";
 
 interface ArticleListProps {
   articles: Article[];
@@ -122,6 +127,7 @@ function ArticleCard({
   onToggleSelection: ArticleListProps["onToggleSelection"];
   onUpdate: ArticleListProps["onUpdate"];
 }) {
+  const summaryControls = useArticleSummaryControls(article);
   return (
     <article
       className={`tayori-article card min-w-0 wrap-anywhere rounded-none bg-base-100 ${article.read ? "is-read" : ""}`}
@@ -166,6 +172,7 @@ function ArticleCard({
             {article.summary}
           </p>
         )}
+        <ArticleSummaryPanel controls={summaryControls} />
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <button
             className="btn btn-sm btn-ghost"
@@ -213,6 +220,7 @@ function ArticleCard({
             />
             お気に入り
           </button>
+          <ArticleSummaryButton controls={summaryControls} />
         </div>
       </div>
     </article>
