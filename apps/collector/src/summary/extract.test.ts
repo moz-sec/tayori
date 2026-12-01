@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { extractReadability } from "./extract";
 
-const fixture = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", name), "utf8");
+const fixture = (name: string) =>
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", name), "utf8");
 const articleJa = fixture("article-ja.html");
 const spa = fixture("article-spa.html");
 

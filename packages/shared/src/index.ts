@@ -18,7 +18,8 @@ export type FeedFormat = "rss" | "atom" | "unknown";
 
 export type QueueMessage =
   | { schemaVersion: 1; type: "tick"; scheduledAt: number; cursor?: string }
-  | { schemaVersion: 1; type: "fetch"; jobId: string };
+  | { schemaVersion: 1; type: "fetch"; jobId: string }
+  | { schemaVersion: 1; type: "summarize"; articleId: string };
 
 export interface FeedSummary {
   id: string;

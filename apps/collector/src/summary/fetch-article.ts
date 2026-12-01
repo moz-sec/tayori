@@ -41,7 +41,8 @@ export async function fetchArticleHtml(
   } catch {
     return { ok: false, reason: "invalid_url" };
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") return { ok: false, reason: "invalid_url" };
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    return { ok: false, reason: "invalid_url" };
   if (!isSafeTarget(url)) return { ok: false, reason: "blocked_host" };
 
   const signal = AbortSignal.timeout(TIMEOUT_MS);

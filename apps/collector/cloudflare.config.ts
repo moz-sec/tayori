@@ -27,6 +27,8 @@ export default defineConfig(({ mode }) => {
               : process.env.TAYORI_D1_DATABASE_ID) ?? "00000000-0000-4000-8000-000000000001",
         }),
         JOBS: bindings.queue<QueueMessage>({ name: queueName }),
+        // Article summaries (Issue #87). Preview and production share the account's free Neurons.
+        AI: bindings.ai(),
       },
       triggers: [
         triggers.scheduled({ schedule: "0 * * * *" }),

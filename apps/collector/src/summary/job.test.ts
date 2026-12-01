@@ -1,0 +1,191 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { SUMMARY_MODEL, SUMMARY_NEURON_RESERVATION } from "@tayori/shared";
+import { sqliteD1 } from "../test/sqlite-d1";
+import { expireSummaryLeases, processSummarize } from "./job";
+
+const NOW = Date.parse("2026-12-01T03:00:00Z") / 1000;
+const DAY = "2026-12-01";
+const paragraph = "本文の段落です。記事の内容をここに書きます。".repeat(20);
+const page = (body: string) =>
+  `<html><body><nav>メニュー</nav><article><h1>見出し</h1><p>${body}</p></article></body></html>`;
+
+let db: ReturnType<typeof sqliteD1>;
+
+function seed(status = "queued") {
+  db.sqlite.exec(`
+    INSERT INTO sources(id, title, normalized_url) VALUES ('s', 'Source', 'https://example.com/feed');
+    INSERT INTO item_keys(id, source_id, key_hash, first_seen_at) VALUES ('a', 's', 'h', 1);
+    INSERT INTO articles(id, title, url, first_seen_at, expires_at, content_hash)
+      VALUES ('a', 'A', 'https://example.com/a', 1, ${NOW + 86400}, 'hash-1');
+    INSERT INTO article_summaries(article_id, status, requested_at) VALUES ('a', '${status}', ${NOW - 10});
+    INSERT INTO daily_usage(day_utc, reserved_ai_neurons) VALUES ('${DAY}', ${SUMMARY_NEURON_RESERVATION});
+  `);
+}
+
+const htmlFetcher = (html: string, status = 200) =>
+  (async () =>
+    new Response(html, {
+      status,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    })) as typeof fetch;
+
+const aiReturning = (output: unknown) => ({ run: async () => output }) as unknown as Ai;
+const aiThrowing = (message: string) =>
+  ({
+    run: async () => {
+      throw new Error(message);
+    },
+  }) as unknown as Ai;
+
+const summaryRow = () =>
+  db.sqlite.prepare("SELECT * FROM article_summaries WHERE article_id = 'a'").get() as Record<
+    string,
+    unknown
+  >;
+const reserved = () =>
+  (
+    db.sqlite
+      .prepare("SELECT reserved_ai_neurons AS n FROM daily_usage WHERE day_utc = ?")
+      .get(DAY) as { n: number }
+  ).n;
+
+const run = (ai: Ai, fetcher: typeof fetch) =>
+  processSummarize({ DB: db.binding, AI: ai }, "a", { fetcher, now: NOW });
+
+beforeEach(() => {
+  db = sqliteD1();
+});
+
+describe("processSummarize", () => {
+  it("stores a finished summary and settles the reservation to the actual Neurons", async () => {
+    seed();
+    const ai = aiReturning({
+      response: "- 要点",
+      usage: { prompt_tokens: 1000, completion_tokens: 100 },
+    });
+    await run(ai, htmlFetcher(page(paragraph)));
+    expect(summaryRow()).toMatchObject({
+      status: "done",
+      summary: "- 要点",
+      model: SUMMARY_MODEL,
+      prompt_version: 1,
+      source_kind: "full",
+      content_hash: "hash-1",
+      error_code: null,
+      lease_until: null,
+      completed_at: NOW,
+    });
+    const actual = (1000 * 9091 + 100 * 27273) / 1e6;
+    expect(summaryRow().neurons).toBeCloseTo(actual);
+    expect(reserved()).toBeCloseTo(actual);
+  });
+
+  it("marks a summary of a truncated body as partial", async () => {
+    seed();
+    const ai = aiReturning({ response: "- 要点" });
+    await run(ai, htmlFetcher(page("あ".repeat(12_001))));
+    expect(summaryRow()).toMatchObject({
+      status: "done",
+      source_kind: "partial",
+      input_chars: 12000,
+    });
+  });
+
+  it("records a fetch failure and returns the whole reservation", async () => {
+    seed();
+    await run(aiReturning({ response: "- 要点" }), htmlFetcher("forbidden", 403));
+    expect(summaryRow()).toMatchObject({
+      status: "failed",
+      error_code: "FETCH_HTTP_ERROR",
+      summary: null,
+    });
+    expect(reserved()).toBe(0);
+  });
+
+  it("records a page without readable text as TOO_SHORT", async () => {
+    seed();
+    await run(
+      aiReturning({ response: "- 要点" }),
+      htmlFetcher("<html><body><div id=root></div></body></html>"),
+    );
+    expect(summaryRow()).toMatchObject({ status: "failed", error_code: "TOO_SHORT" });
+  });
+
+  it("pauses AI work until the next UTC midnight on the daily limit error", async () => {
+    seed();
+    await run(
+      aiThrowing("3036: You have used up your daily free allocation of 10,000 neurons."),
+      htmlFetcher(page(paragraph)),
+    );
+    expect(summaryRow()).toMatchObject({ status: "failed", error_code: "AI_DAILY_LIMIT" });
+    const paused = db.sqlite
+      .prepare("SELECT value FROM app_state WHERE key = 'ai_paused_until'")
+      .get() as { value: string };
+    expect(Number(paused.value)).toBe(Date.parse("2026-12-02T00:00:00Z") / 1000);
+  });
+
+  it("counts billed tokens when the model returns no text", async () => {
+    seed();
+    const ai = aiReturning({
+      choices: [{ message: { content: null } }],
+      usage: { prompt_tokens: 0, completion_tokens: 800 },
+    });
+    await run(ai, htmlFetcher(page(paragraph)));
+    expect(summaryRow()).toMatchObject({ status: "failed", error_code: "EMPTY_OUTPUT" });
+    expect(reserved()).toBeCloseTo((800 * 27273) / 1e6);
+  });
+
+  it("records an unexpected AI failure as AI_ERROR", async () => {
+    seed();
+    await run(aiThrowing("3040: Capacity temporarily exceeded"), htmlFetcher(page(paragraph)));
+    expect(summaryRow()).toMatchObject({ status: "failed", error_code: "AI_ERROR" });
+  });
+
+  it("does nothing for a summary that is not queued", async () => {
+    seed("running");
+    let called = false;
+    const fetcher = (async () => {
+      called = true;
+      return new Response("");
+    }) as typeof fetch;
+    await run(aiReturning({ response: "- 要点" }), fetcher);
+    expect(called).toBe(false);
+    expect(summaryRow()).toMatchObject({ status: "running" });
+  });
+
+  it("does nothing when the article no longer exists", async () => {
+    let called = false;
+    const fetcher = (async () => {
+      called = true;
+      return new Response("");
+    }) as typeof fetch;
+    await run(aiReturning({ response: "- 要点" }), fetcher);
+    expect(called).toBe(false);
+  });
+});
+
+describe("expireSummaryLeases", () => {
+  it("fails running summaries past their lease and queued ones older than an hour", async () => {
+    db.sqlite.exec(`
+      INSERT INTO sources(id, title, normalized_url) VALUES ('s', 'Source', 'https://example.com/feed');
+      INSERT INTO item_keys(id, source_id, key_hash, first_seen_at) VALUES ('a','s','1',1), ('b','s','2',1), ('c','s','3',1), ('d','s','4',1);
+      INSERT INTO articles(id, title, url, first_seen_at, expires_at) VALUES
+        ('a','A','https://e.com/a',1,9e9), ('b','B','https://e.com/b',1,9e9), ('c','C','https://e.com/c',1,9e9), ('d','D','https://e.com/d',1,9e9);
+      INSERT INTO article_summaries(article_id, status, lease_until, requested_at) VALUES
+        ('a', 'running', ${NOW - 1}, ${NOW - 400}),
+        ('b', 'running', ${NOW + 100}, ${NOW - 200}),
+        ('c', 'queued', NULL, ${NOW - 3600}),
+        ('d', 'queued', NULL, ${NOW - 60});
+    `);
+    await expireSummaryLeases(db.binding, NOW).run();
+    const rows = db.sqlite
+      .prepare("SELECT article_id, status, error_code FROM article_summaries ORDER BY article_id")
+      .all();
+    expect(rows).toEqual([
+      { article_id: "a", status: "failed", error_code: "TIMEOUT" },
+      { article_id: "b", status: "running", error_code: null },
+      { article_id: "c", status: "failed", error_code: "TIMEOUT" },
+      { article_id: "d", status: "queued", error_code: null },
+    ]);
+  });
+});

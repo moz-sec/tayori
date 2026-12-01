@@ -15,7 +15,11 @@ const MAX_OUTPUT_TOKENS = 800;
 type Message = { role: "system" | "user"; content: string };
 export type TokenUsage = { promptTokens: number | null; completionTokens: number | null };
 
-export function buildMessages(text: string): { messages: Message[]; truncated: boolean; inputChars: number } {
+export function buildMessages(text: string): {
+  messages: Message[];
+  truncated: boolean;
+  inputChars: number;
+} {
   const truncated = text.length > MAX_INPUT_CHARS;
   const input = truncated ? text.slice(0, MAX_INPUT_CHARS) : text;
   return {
@@ -54,7 +58,8 @@ export function isAiDailyLimitError(error: unknown): boolean {
 
 export function neuronsFor(usage: TokenUsage): number {
   return (
-    ((usage.promptTokens ?? 0) * NEURONS_PER_M_INPUT + (usage.completionTokens ?? 0) * NEURONS_PER_M_OUTPUT) /
+    ((usage.promptTokens ?? 0) * NEURONS_PER_M_INPUT +
+      (usage.completionTokens ?? 0) * NEURONS_PER_M_OUTPUT) /
     1_000_000
   );
 }
@@ -72,11 +77,19 @@ export async function summarize(ai: Ai, text: string): Promise<SummarizeResult> 
     const output = (await ai.run(SUMMARY_MODEL as never, inputs as never)) as ModelOutput;
     const value = output.response ?? output.choices?.[0]?.message?.content;
     const summary = typeof value === "string" ? value.trim() : "";
-    const usage = { promptTokens: num(output.usage?.prompt_tokens), completionTokens: num(output.usage?.completion_tokens) };
-    if (!summary) return { ok: false, reason: "empty_output", message: "model returned no text", usage };
+    const usage = {
+      promptTokens: num(output.usage?.prompt_tokens),
+      completionTokens: num(output.usage?.completion_tokens),
+    };
+    if (!summary)
+      return { ok: false, reason: "empty_output", message: "model returned no text", usage };
     return { ok: true, summary, truncated, inputChars, usage };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { ok: false, reason: isAiDailyLimitError(error) ? "quota_exceeded" : "ai_error", message };
+    return {
+      ok: false,
+      reason: isAiDailyLimitError(error) ? "quota_exceeded" : "ai_error",
+      message,
+    };
   }
 }

@@ -17,7 +17,9 @@ describe("article_summaries schema", () => {
       "INSERT INTO article_summaries(article_id, status, requested_at) VALUES ('a', 'queued', 1)",
     );
     db.sqlite.exec("DELETE FROM articles WHERE id = 'a'");
-    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM article_summaries").get()).toEqual({ n: 0 });
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM article_summaries").get()).toEqual({
+      n: 0,
+    });
   });
 
   it("rejects an unknown status", () => {
@@ -34,7 +36,9 @@ describe("article_summaries schema", () => {
     const db = sqliteD1();
     db.sqlite.exec("INSERT INTO daily_usage(day_utc) VALUES ('2026-12-01')");
     expect(
-      db.sqlite.prepare("SELECT reserved_ai_neurons FROM daily_usage WHERE day_utc = '2026-12-01'").get(),
+      db.sqlite
+        .prepare("SELECT reserved_ai_neurons FROM daily_usage WHERE day_utc = '2026-12-01'")
+        .get(),
     ).toEqual({ reserved_ai_neurons: 0 });
   });
 });
