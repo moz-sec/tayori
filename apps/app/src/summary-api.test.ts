@@ -181,6 +181,24 @@ describe("GET /articles/:id/summary", () => {
     await expect((await get()).json()).resolves.toMatchObject({ data: { stale: true } });
   });
 
+  it.each(["failed", "queued", "running"])(
+    "reports the kept summary as stale while a regeneration is %s",
+    async (status) => {
+      insertDone({ content_hash: "hash-0" });
+      db.sqlite.exec(`UPDATE article_summaries SET status = '${status}' WHERE article_id = 'a'`);
+      await expect((await get()).json()).resolves.toMatchObject({
+        data: { status, summary: "- 要点", stale: true },
+      });
+    },
+  );
+
+  it("does not report stale when there is no summary text", async () => {
+    db.sqlite.exec(
+      `INSERT INTO article_summaries(article_id, status, error_code, requested_at) VALUES ('a', 'failed', 'TOO_SHORT', ${NOW})`,
+    );
+    await expect((await get()).json()).resolves.toMatchObject({ data: { stale: false } });
+  });
+
   it("returns 404 for a missing article", async () => {
     expect((await get("missing")).status).toBe(404);
   });

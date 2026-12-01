@@ -902,8 +902,10 @@ function articleDto(row: ArticleRow) {
 }
 
 function summaryDto(row: SummaryRow) {
+  // A kept summary (including one whose regeneration is pending or failed) is stale
+  // when the article, model or instructions changed after it was generated.
   const stale =
-    row.status === "done" &&
+    row.summary !== null &&
     (row.content_hash !== row.article_hash ||
       row.model !== SUMMARY_MODEL ||
       row.prompt_version !== SUMMARY_PROMPT_VERSION);
