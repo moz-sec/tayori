@@ -49,8 +49,8 @@ const reserved = () =>
       .get(DAY) as { n: number }
   ).n;
 
-const run = (ai: Ai, fetcher: typeof fetch) =>
-  processSummarize({ DB: db.binding, AI: ai }, "a", { fetcher, now: NOW });
+const run = (ai: Ai, fetcher: typeof fetch, allowRunningRetry = false) =>
+  processSummarize({ DB: db.binding, AI: ai }, "a", { fetcher, now: NOW, allowRunningRetry });
 
 beforeEach(() => {
   db = sqliteD1();
@@ -153,6 +153,42 @@ describe("processSummarize", () => {
     expect(summaryRow()).toMatchObject({ status: "running" });
   });
 
+  it("reclaims a running summary on a redelivered message", async () => {
+    seed("running");
+    await run(aiReturning({ response: "- 要点" }), htmlFetcher(page(paragraph)), true);
+    expect(summaryRow()).toMatchObject({ status: "done" });
+  });
+
+  it("charges the whole reservation when the model reports no usage", async () => {
+    seed();
+    await run(aiReturning({ response: "- 要点" }), htmlFetcher(page(paragraph)));
+    expect(summaryRow()).toMatchObject({ status: "done" });
+    expect(reserved()).toBe(SUMMARY_NEURON_RESERVATION);
+  });
+
+  it("returns the reservation when the article disappears after the claim", async () => {
+    seed();
+    db.state.beforeQuery = (sql) => {
+      if (sql.startsWith("SELECT url")) db.sqlite.exec("DELETE FROM articles WHERE id = 'a'");
+    };
+    await run(aiReturning({ response: "- 要点" }), htmlFetcher(page(paragraph)));
+    expect(reserved()).toBe(0);
+  });
+
+  it("keeps billed Neurons when storing the result fails afterwards", async () => {
+    seed();
+    db.state.beforeQuery = (sql) => {
+      if (sql.includes("status = 'done'")) throw new Error("transient write failure");
+    };
+    const ai = aiReturning({
+      response: "- 要点",
+      usage: { prompt_tokens: 1000, completion_tokens: 100 },
+    });
+    await run(ai, htmlFetcher(page(paragraph)));
+    expect(summaryRow()).toMatchObject({ status: "failed", error_code: "UNEXPECTED" });
+    expect(reserved()).toBeCloseTo((1000 * 9091 + 100 * 27273) / 1e6);
+  });
+
   it("does nothing when the article no longer exists", async () => {
     let called = false;
     const fetcher = (async () => {
@@ -177,6 +213,7 @@ describe("expireSummaryLeases", () => {
         ('c', 'queued', NULL, ${NOW - 3600}),
         ('d', 'queued', NULL, ${NOW - 60});
     `);
+    db.sqlite.exec(`INSERT INTO daily_usage(day_utc, reserved_ai_neurons) VALUES ('${DAY}', 1000)`);
     await expireSummaryLeases(db.binding, NOW).run();
     const rows = db.sqlite
       .prepare("SELECT article_id, status, error_code FROM article_summaries ORDER BY article_id")
@@ -187,5 +224,7 @@ describe("expireSummaryLeases", () => {
       { article_id: "c", status: "failed", error_code: "TIMEOUT" },
       { article_id: "d", status: "queued", error_code: null },
     ]);
+    // Only the never-started queued summary (c) returns its AI reservation; a running one may have been billed.
+    expect(reserved()).toBe(1000 - SUMMARY_NEURON_RESERVATION);
   });
 });

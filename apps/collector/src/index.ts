@@ -79,7 +79,9 @@ export default {
         if (value.type === "tick") {
           await processTick(env, value.scheduledAt, value.cursor);
         } else if (value.type === "summarize") {
-          await processSummarize(env, value.articleId);
+          await processSummarize(env, value.articleId, {
+            allowRunningRetry: message.attempts > 1,
+          });
         } else {
           try {
             await processFetch(env, value.jobId, message.attempts > 1);

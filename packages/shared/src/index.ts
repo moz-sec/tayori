@@ -13,6 +13,8 @@ export const MAX_INPUT_CHARS = 12_000;
 export const MAX_AI_NEURONS_PER_DAY = 8_000;
 /** Worst-case Neurons for one summary (12,000 input + 800 output tokens at gemma rates), reserved up front. */
 export const SUMMARY_NEURON_RESERVATION = 135;
+/** A queued summary that no consumer picked up within this time is treated as lost. */
+export const SUMMARY_QUEUED_TIMEOUT_SECONDS = 3_600;
 
 export type FeedFormat = "rss" | "atom" | "unknown";
 

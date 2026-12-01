@@ -115,3 +115,4 @@ Workers Freeの10msに収まらなかった。要約の待ち時間も最大59�
 
 Workers AIの消費は `daily_usage.reserved_ai_neurons` で管理し、1日8,000 Neuronsまでとする。依頼時に1件あたりの最悪値135 Neuronsを予約し、完了時に実際の消費量で精算する。
 上限エラー（3036）を受けたら、次の00:00 UTCまで新しい依頼を断る。毎時のtickは、リースが切れた `running` と、1時間以上処理されない `queued` を `failed / TIMEOUT` にする。
+`queued` のまま失効した要約はAIを呼んでいないので、予約したNeuronsをトリガーで返す。失効した要約はtickを待たずに再依頼できる。

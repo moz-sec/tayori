@@ -1,16 +1,20 @@
-import { SUMMARY_MODEL, SUMMARY_NEURON_RESERVATION, SUMMARY_PROMPT_VERSION } from "@tayori/shared";
+import {
+  SUMMARY_MODEL,
+  SUMMARY_NEURON_RESERVATION,
+  SUMMARY_PROMPT_VERSION,
+  SUMMARY_QUEUED_TIMEOUT_SECONDS,
+} from "@tayori/shared";
 import { classifyD1QuotaError } from "@tayori/shared/d1-errors";
 import { extractReadability } from "./extract";
 import { fetchArticleHtml } from "./fetch-article";
 import { neuronsFor, summarize } from "./summarize";
 
 const SUMMARY_LEASE_SECONDS = 300;
-/** A queued summary that no consumer picked up within this time is given up on. */
-const QUEUED_TIMEOUT_SECONDS = 3_600;
 const DAY_SECONDS = 86_400;
 
 type SummaryEnv = { DB: D1Database; AI: Ai };
-type Deps = { fetcher?: typeof fetch; now?: number };
+/** allowRunningRetry: a redelivered message may take over a summary its earlier delivery left running. */
+type Deps = { fetcher?: typeof fetch; now?: number; allowRunningRetry?: boolean };
 
 const dayOf = (unixSeconds: number) => new Date(unixSeconds * 1000).toISOString().slice(0, 10);
 
@@ -28,10 +32,11 @@ export async function processSummarize(
   const leaseUntil = now + SUMMARY_LEASE_SECONDS;
   const claimed = await env.DB.prepare(
     `UPDATE article_summaries SET status = 'running', lease_until = ?
-     WHERE article_id = ? AND status = 'queued' AND EXISTS (SELECT 1 FROM articles WHERE id = ?)
+     WHERE article_id = ? AND (status = 'queued' OR (? AND status = 'running'))
+       AND EXISTS (SELECT 1 FROM articles WHERE id = ?)
      RETURNING requested_at`,
   )
-    .bind(leaseUntil, articleId, articleId)
+    .bind(leaseUntil, articleId, deps.allowRunningRetry ? 1 : 0, articleId)
     .first<{ requested_at: number }>();
   if (!claimed) return;
   // The reservation was taken on the request's UTC day; settle against that day.
@@ -46,11 +51,17 @@ export async function processSummarize(
       settle(env.DB, reservationDay, neurons),
     ]);
 
+  // Neurons already billed by Workers AI, so a later failure still counts them.
+  let billed = 0;
   try {
     const article = await env.DB.prepare("SELECT url, content_hash FROM articles WHERE id = ?")
       .bind(articleId)
       .first<{ url: string; content_hash: string | null }>();
-    if (!article) return;
+    if (!article) {
+      // Purged after the claim; the trigger removed the row, so only the budget is left to return.
+      await settle(env.DB, reservationDay, 0).run();
+      return;
+    }
 
     const fetched = await fetchArticleHtml(article.url, deps.fetcher);
     if (!fetched.ok) {
@@ -83,7 +94,12 @@ export async function processSummarize(
       return log("failed", code);
     }
 
-    const neurons = neuronsFor(result.usage);
+    // Without usage the cost is unknown; keep the worst-case reservation rather than count zero.
+    const neurons =
+      result.usage.promptTokens === null && result.usage.completionTokens === null
+        ? SUMMARY_NEURON_RESERVATION
+        : neuronsFor(result.usage);
+    billed = neurons;
     await env.DB.batch([
       env.DB.prepare(
         `UPDATE article_summaries SET status = 'done', summary = ?, model = ?, prompt_version = ?, source_kind = ?,
@@ -106,7 +122,7 @@ export async function processSummarize(
     log("success");
   } catch (error) {
     if (classifyD1QuotaError(error)) throw error;
-    await fail("UNEXPECTED", 0);
+    await fail("UNEXPECTED", billed);
     log("failed", "UNEXPECTED");
   }
 }
@@ -120,14 +136,20 @@ function settle(db: D1Database, day: string, actualNeurons: number): D1PreparedS
     .bind(SUMMARY_NEURON_RESERVATION, actualNeurons, day);
 }
 
-/** Gives up on summaries whose consumer stopped, so the reader can request them again. */
+/**
+ * Gives up on summaries whose consumer stopped, so the reader can request them again.
+ * A queued summary never reached the AI, so its reservation goes back to its day;
+ * a running one may have been billed, so its reservation stays.
+ */
 export function expireSummaryLeases(db: D1Database, now: number): D1PreparedStatement {
+  // The queued-to-TIMEOUT refund is done by the article_summaries_refund_lost trigger,
+  // which keeps the hourly tick within D1's per-invocation query limit.
   return db
     .prepare(
       `UPDATE article_summaries SET status = 'failed', error_code = 'TIMEOUT', lease_until = NULL, completed_at = ?
        WHERE (status = 'running' AND lease_until <= ?) OR (status = 'queued' AND requested_at <= ?)`,
     )
-    .bind(now, now, now - QUEUED_TIMEOUT_SECONDS);
+    .bind(now, now, now - SUMMARY_QUEUED_TIMEOUT_SECONDS);
 }
 
 function log(outcome: "success" | "failed", errorCode?: string): void {

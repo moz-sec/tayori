@@ -7,6 +7,7 @@ import {
   SUMMARY_MODEL,
   SUMMARY_NEURON_RESERVATION,
   SUMMARY_PROMPT_VERSION,
+  SUMMARY_QUEUED_TIMEOUT_SECONDS,
   normalizeFeedUrl,
 } from "@tayori/shared";
 import type { QueueMessage } from "@tayori/shared";
@@ -79,6 +80,7 @@ type SummaryRow = {
   error_code: string | null;
   requested_at: number;
   completed_at: number | null;
+  lease_until: number | null;
   article_hash: string | null;
 };
 
@@ -605,11 +607,10 @@ api.post("/articles/:id/summary", async (c) => {
   const db = c.env.DB;
   const id = c.req.param("id");
   if (!(await loadArticle(db, id))) throw new ApiError(404, "ARTICLE_NOT_FOUND");
-  const current = await loadSummary(db, id);
-  if (current && (current.status === "queued" || current.status === "running"))
-    return c.json({ data: summaryDto(current) }, 200);
-
   const now = unixNow();
+  const current = await loadSummary(db, id);
+  if (current && summaryInFlight(current, now)) return c.json({ data: summaryDto(current) }, 200);
+
   const paused = await db
     .prepare("SELECT value FROM app_state WHERE key = 'ai_paused_until'")
     .first<{ value: string }>();
@@ -655,9 +656,11 @@ api.post("/articles/:id/summary", async (c) => {
        ON CONFLICT(article_id) DO UPDATE SET status = 'queued', error_code = NULL, lease_until = NULL,
          requested_at = excluded.requested_at, completed_at = NULL
        WHERE article_summaries.status NOT IN ('queued', 'running')
+          OR (article_summaries.status = 'running' AND article_summaries.lease_until <= ?)
+          OR (article_summaries.status = 'queued' AND article_summaries.requested_at <= ?)
        RETURNING article_id`,
     )
-    .bind(id, now)
+    .bind(id, now, now, now - SUMMARY_QUEUED_TIMEOUT_SECONDS)
     .first<{ article_id: string }>();
   if (!claimed) {
     await releaseSummaryBudget(db, day).run();
@@ -924,12 +927,23 @@ async function loadSummary(db: D1Database, articleId: string): Promise<SummaryRo
   return await db
     .prepare(
       `SELECT sm.status, sm.summary, sm.model, sm.prompt_version, sm.source_kind, sm.content_hash,
-         sm.error_code, sm.requested_at, sm.completed_at, a.content_hash AS article_hash
+         sm.error_code, sm.requested_at, sm.completed_at, sm.lease_until, a.content_hash AS article_hash
        FROM article_summaries sm JOIN articles a ON a.id = sm.article_id
        WHERE sm.article_id = ?`,
     )
     .bind(articleId)
     .first<SummaryRow>();
+}
+
+/**
+ * Whether a consumer may still be working on the summary. A running one past its lease,
+ * or a queued one nobody picked up in time, is lost and can be requested again
+ * without waiting for the hourly tick to mark it TIMEOUT.
+ */
+function summaryInFlight(row: SummaryRow, now: number): boolean {
+  if (row.status === "running") return row.lease_until === null || row.lease_until > now;
+  if (row.status === "queued") return row.requested_at > now - SUMMARY_QUEUED_TIMEOUT_SECONDS;
+  return false;
 }
 
 /** Returns Queue and AI budget taken by a summary request that will not run. */

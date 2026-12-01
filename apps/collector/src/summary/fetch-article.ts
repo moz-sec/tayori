@@ -51,7 +51,10 @@ export async function fetchArticleHtml(
       const response = await fetcher(url.toString(), {
         redirect: "manual",
         signal,
-        headers: { "user-agent": "Tayori/summary-eval", accept: "text/html,application/xhtml+xml" },
+        headers: {
+          "user-agent": "Tayori/0.1 (+personal RSS reader)",
+          accept: "text/html,application/xhtml+xml",
+        },
       });
 
       if (response.status >= 300 && response.status < 400 && response.headers.has("location")) {

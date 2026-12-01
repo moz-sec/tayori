@@ -81,6 +81,21 @@ describe("POST /articles/:id/summary", () => {
     expect(usage()).toEqual({ q: 4, n: SUMMARY_NEURON_RESERVATION });
   });
 
+  it.each([
+    ["a running summary whose lease expired", "running", NOW - 600, NOW - 1],
+    ["a queued summary nobody picked up for an hour", "queued", NOW - 3600, null],
+  ])("accepts a new request for %s", async (_label, status, requestedAt, leaseUntil) => {
+    db.sqlite
+      .prepare(
+        "INSERT INTO article_summaries(article_id, status, requested_at, lease_until) VALUES ('a', ?, ?, ?)",
+      )
+      .run(status, requestedAt, leaseUntil);
+    const response = await post();
+    expect(response.status).toBe(202);
+    expect(row()).toMatchObject({ status: "queued", requested_at: NOW, lease_until: null });
+    expect(sent).toHaveLength(1);
+  });
+
   it("regenerates a finished summary", async () => {
     db.sqlite.exec(
       `INSERT INTO article_summaries(article_id, status, summary, requested_at, completed_at) VALUES ('a', 'done', '- 古い', 1, 2)`,
