@@ -11,8 +11,10 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
+    "@mozilla/readability": "^0.6.0",
     "@tayori/shared": "0.2.1",
-    "fast-xml-parser": "^5.11.2"
+    "fast-xml-parser": "^5.11.2",
+    "linkedom": "^0.18.15"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.0.0-beta.v.13",
