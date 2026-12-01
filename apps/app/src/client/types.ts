@@ -43,6 +43,17 @@ export interface Article {
   version: number;
 }
 
+/** Response of GET/POST /articles/:id/summary. */
+export interface SummaryDto {
+  status: "queued" | "running" | "done" | "failed";
+  summary: string | null;
+  sourceKind: "full" | "partial" | null;
+  errorCode: string | null;
+  stale: boolean;
+  requestedAt: string;
+  completedAt: string | null;
+}
+
 export interface Page<T> {
   data: T;
   nextCursor?: string | null;
