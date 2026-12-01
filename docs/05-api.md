@@ -65,6 +65,14 @@
   - 入力・役割: read, starred, readLater, expectedVersion
   - 成功: 200
 
+- Method / Path: GET /articles/:id/summary
+  - 入力・役割: 記事のAI要約の状態と結果。未依頼ならdataはnull。staleは記事・モデル・要約指示が生成後に変わったことを示す
+  - 成功: 200
+
+- Method / Path: POST /articles/:id/summary
+  - 入力・役割: AI要約の生成を依頼する。生成中なら登録せずに現在の状態を返し、生成済みなら再生成する
+  - 成功: 202（受付）、200（生成中）
+
 - Method / Path: POST /articles/read
   - 入力・役割: articleIds（最大50）、read
   - 成功: 200
@@ -114,6 +122,9 @@
 - 購読URL正規化と一意制約により移行の再送を許容する。フォルダの重複登録は409を返す。
 - 新規購読の登録・インポート時は、初回RSS取得ジョブをQueueへ送信する。RSS取得と記事保存は非同期で行い、送信に失敗した場合は毎時のCollector tickで回収する。
 - 画面のRefreshとページ表示はD1に保存済みの記事を再取得するだけとし、RSS取得ジョブは作成しない。
+- 記事一覧と記事詳細は、AI要約の状態を `summaryStatus`（queued / running / done / failed / null）で返す。要約の本文は `GET /articles/:id/summary` で取得する。
+- AI要約の依頼は、Workers AIかQueueの1日の上限に達していれば429と `AI_DAILY_LIMIT` / `QUEUE_DAILY_LIMIT` を返す。
+  Retry-Afterは上限が戻るまでの秒数。Queueへの送信に失敗したら503と `QUEUE_SEND_FAILED` を返す。
 - 名前は100文字、URL は2048文字など、入力値をサーバー側で検証する。すべての SQL で bind パラメータを使う。
 - Origin、CSRF、Content-Typeを検証し、CORSで他オリジンを許可しない。GETに更新副作用を持たせない。
 - APIはCache-Control: private, no-store。ログにCookie・JWT・記事本文・秘密付きURLを残さない。
