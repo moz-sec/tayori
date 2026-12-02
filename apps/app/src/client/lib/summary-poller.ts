@@ -6,7 +6,8 @@ export const POLL_LIMIT_MS = 180_000;
 export const MAX_CONSECUTIVE_FETCH_ERRORS = 3;
 
 export type SummaryView = {
-  phase: "idle" | "requesting" | "polling" | "done" | "failed" | "slow";
+  /** loadFailed: reading the state failed; the summary itself may be fine, so it is not "failed". */
+  phase: "idle" | "requesting" | "polling" | "done" | "failed" | "slow" | "loadFailed";
   summary: SummaryDto | null;
   error: { message: string; retryable: boolean } | null;
 };
@@ -64,12 +65,13 @@ export class SummaryPoller {
       if (this.disposed) return;
       if (!summary) this.emit({ phase: "idle", summary: null, error: null });
       else this.apply(articleId, summary);
-    } catch (error) {
+    } catch {
       if (this.disposed) return;
+      // Asking for a new summary here would regenerate one that may already be done.
       this.emit({
-        phase: "failed",
+        phase: "loadFailed",
         summary: this.view.summary,
-        error: summaryErrorMessage(codeOf(error)),
+        error: { message: "要約を読み込めませんでした。", retryable: true },
       });
     }
   }

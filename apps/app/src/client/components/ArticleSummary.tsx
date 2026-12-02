@@ -19,11 +19,15 @@ export function summaryButtonLabel(
       return open ? "要約を隠す" : "要約を表示";
     case "slow":
       return "状況を確認";
+    case "loadFailed":
+      return "読み込み直す";
     case "failed":
       return "要約する";
     case "idle":
       if (isSummaryInProgress(initialStatus)) return "要約を作成中…";
-      if (initialStatus === "done") return open ? "要約を隠す" : "要約を表示";
+      // A failed summary may still hold the previous text; load it before offering to ask again.
+      if (initialStatus === "done" || initialStatus === "failed")
+        return open ? "要約を隠す" : "要約を表示";
       return "要約する";
   }
 }
@@ -33,6 +37,33 @@ export function summaryNotes(summary: SummaryDto): string[] {
   if (summary.sourceKind === "partial") notes.push("本文の一部から要約しました。");
   if (summary.stale) notes.push("記事が更新されたか、要約の設定が変わっています。");
   return notes;
+}
+
+/**
+ * What the panel shows: the error of a failed request or read, and the summary text the
+ * server still holds. A failed regeneration keeps the earlier text, so it stays visible.
+ */
+export function summaryPanelBody(view: SummaryView): {
+  error: SummaryView["error"];
+  text: string | null;
+} {
+  const error = view.phase === "failed" || view.phase === "loadFailed" ? view.error : null;
+  return { error, text: view.summary?.summary ?? null };
+}
+
+/** Text for the always-present live region, so progress and completion are announced. */
+export function summaryAnnouncement(view: SummaryView): string {
+  switch (view.phase) {
+    case "requesting":
+    case "polling":
+      return "要約を作成しています。数秒から1分ほどかかります。";
+    case "done":
+      return "要約ができました。";
+    case "slow":
+      return "時間がかかっています。「状況を確認」で最新の状態を読み込めます。";
+    default:
+      return "";
+  }
 }
 
 /** Summary state, open state and the button action for one article card. */
@@ -59,10 +90,11 @@ export function useArticleSummaryControls(article: Article) {
 
   const onClick = () => {
     if (busy) return;
-    if (view.phase === "slow") return load();
-    const hasDone =
-      view.phase === "done" || (view.phase === "idle" && article.summaryStatus === "done");
-    if (hasDone) {
+    if (view.phase === "slow" || view.phase === "loadFailed") return load();
+    const listHasSummary =
+      view.phase === "idle" &&
+      (article.summaryStatus === "done" || article.summaryStatus === "failed");
+    if (view.phase === "done" || listHasSummary) {
       if (view.phase === "idle") load();
       setOpen(!open);
       return;
@@ -77,21 +109,27 @@ type Controls = ReturnType<typeof useArticleSummaryControls>;
 
 export function ArticleSummaryButton({ controls }: { controls: Controls }) {
   return (
-    <button
-      type="button"
-      className="btn btn-sm btn-ghost"
-      disabled={controls.busy}
-      aria-expanded={controls.open}
-      aria-controls={controls.panelId}
-      onClick={controls.onClick}
-    >
-      {controls.busy ? (
-        <span className="loading loading-spinner loading-xs mr-1" aria-hidden="true" />
-      ) : (
-        <LuFileText aria-hidden="true" className="mr-1" />
-      )}
-      {controls.label}
-    </button>
+    <>
+      {/* aria-disabled instead of disabled keeps keyboard focus on the button while it works. */}
+      <button
+        type="button"
+        className={`btn btn-sm btn-ghost ${controls.busy ? "btn-disabled" : ""}`}
+        aria-disabled={controls.busy}
+        aria-expanded={controls.open}
+        aria-controls={controls.panelId}
+        onClick={controls.onClick}
+      >
+        {controls.busy ? (
+          <span className="loading loading-spinner loading-xs mr-1" aria-hidden="true" />
+        ) : (
+          <LuFileText aria-hidden="true" className="mr-1" />
+        )}
+        {controls.label}
+      </button>
+      <span role="status" aria-live="polite" className="sr-only">
+        {summaryAnnouncement(controls.view)}
+      </span>
+    </>
   );
 }
 
@@ -99,33 +137,36 @@ export function ArticleSummaryButton({ controls }: { controls: Controls }) {
 export function ArticleSummaryPanel({ controls }: { controls: Controls }) {
   const { view, open, panelId, regenerate } = controls;
   const working = view.phase === "requesting" || view.phase === "polling";
-  const summary = view.summary?.summary ? view.summary : null;
   if (!open || view.phase === "idle") return <div id={panelId} hidden />;
+  const { error, text } = summaryPanelBody(view);
+  const summary = view.summary;
   return (
     <div
       id={panelId}
       className="rounded-box border border-base-300 bg-base-200 p-3 text-sm leading-6"
     >
       <p className="mb-1 font-semibold">AIによる要約</p>
-      <div role="status" aria-live="polite">
-        {working && <p>要約を作成しています。数秒から1分ほどかかります。</p>}
-        {view.phase === "slow" && (
-          <p>時間がかかっています。「状況を確認」で最新の状態を読み込めます。</p>
-        )}
-      </div>
-      {view.phase === "failed" && view.error && (
+      {working && <p>要約を作成しています。数秒から1分ほどかかります。</p>}
+      {view.phase === "slow" && (
+        <p>時間がかかっています。「状況を確認」で最新の状態を読み込めます。</p>
+      )}
+      {error && (
         <p role="alert">
-          {view.error.message}
-          {view.error.retryable ? "「要約する」でもう一度試せます。" : ""}
+          {error.message}
+          {error.retryable
+            ? view.phase === "loadFailed"
+              ? "「読み込み直す」でもう一度試せます。"
+              : "「要約する」でもう一度試せます。"
+            : ""}
         </p>
       )}
-      {summary && view.phase !== "failed" && (
+      {text && summary && (
         <>
-          <p className="whitespace-pre-line text-base-content">{summary.summary}</p>
+          <p className="whitespace-pre-line text-base-content">{text}</p>
           {summaryNotes(summary).map((note) => (
             <p key={note} className="mt-1 text-base-content/75">
               {note}
-              {summary.stale && note.startsWith("記事が更新") && (
+              {summary.stale && !working && note.startsWith("記事が更新") && (
                 <button
                   type="button"
                   className="btn btn-xs btn-ghost ml-2"

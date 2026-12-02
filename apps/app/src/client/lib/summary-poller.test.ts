@@ -160,6 +160,16 @@ describe("SummaryPoller.load", () => {
     await poller.load("a");
     expect(last()).toMatchObject({ phase: "idle", summary: null });
   });
+
+  it("reports a failed read separately from a failed summary", async () => {
+    fetchSummary.mockRejectedValueOnce(new Error("HTTP_502"));
+    await poller.load("a");
+    expect(last()).toMatchObject({
+      phase: "loadFailed",
+      error: { message: "要約を読み込めませんでした。", retryable: true },
+    });
+    expect(request).not.toHaveBeenCalled();
+  });
 });
 
 describe("SummaryPoller.dispose", () => {

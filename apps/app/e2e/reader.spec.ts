@@ -635,8 +635,13 @@ test.describe("記事のAI要約", () => {
     });
     const card = firstCard(page);
     await card.getByRole("button", { name: "要約する" }).click();
-    await expect(card.getByRole("button", { name: "要約を作成中…" })).toBeDisabled();
-    await expect(card.getByText("要約を作成しています。")).toBeVisible();
+    await expect(card.getByRole("button", { name: "要約を作成中…" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await expect(card.getByRole("status")).toHaveText(
+      "要約を作成しています。数秒から1分ほどかかります。",
+    );
     await expect(card.getByText("- 要点の1行目")).toBeVisible({ timeout: 15_000 });
     await expect(card.getByRole("button", { name: "要約を隠す" })).toHaveAttribute(
       "aria-expanded",
@@ -687,7 +692,9 @@ test.describe("記事のAI要約", () => {
     await page.keyboard.press("Enter");
     const toggle = card.getByRole("button", { name: "要約を隠す" });
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    await toggle.focus();
+    // Focus stays on the same button through the request; no refocusing here.
+    await expect(toggle).toBeFocused();
+    await expect(card.getByRole("status")).toHaveText("要約ができました。");
     await page.keyboard.press("Enter");
     await expect(card.getByRole("button", { name: "要約を表示" })).toHaveAttribute(
       "aria-expanded",

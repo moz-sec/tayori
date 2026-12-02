@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { SummaryDto } from "../types";
 import type { SummaryView } from "../lib/summary-poller";
-import { summaryButtonLabel, summaryNotes } from "./ArticleSummary";
+import {
+  summaryAnnouncement,
+  summaryButtonLabel,
+  summaryNotes,
+  summaryPanelBody,
+} from "./ArticleSummary";
 
 const summary = (extra: Partial<SummaryDto> = {}): SummaryDto => ({
   status: "done",
@@ -22,7 +27,8 @@ const view = (phase: SummaryView["phase"], withSummary = false): SummaryView => 
 describe("summaryButtonLabel", () => {
   it.each([
     ["no summary yet", view("idle"), false, null, "要約する"],
-    ["a failed summary from the list", view("idle"), false, "failed", "要約する"],
+    ["a failed summary from the list", view("idle"), false, "failed", "要約を表示"],
+    ["a failed read", view("loadFailed"), false, null, "読み込み直す"],
     ["a summary being made from the list", view("idle"), false, "running", "要約を作成中…"],
     ["a finished summary from the list", view("idle"), false, "done", "要約を表示"],
     ["requesting", view("requesting"), false, null, "要約を作成中…"],
@@ -49,5 +55,41 @@ describe("summaryNotes", () => {
     expect(summaryNotes(summary({ stale: true }))).toEqual([
       "記事が更新されたか、要約の設定が変わっています。",
     ]);
+  });
+});
+
+describe("summaryPanelBody", () => {
+  it("keeps the earlier summary visible under the error when regeneration fails", () => {
+    const failed: SummaryView = {
+      phase: "failed",
+      summary: summary({ status: "failed", errorCode: "AI_DAILY_LIMIT", summary: "- 前の要約" }),
+      error: { message: "上限", retryable: false },
+    };
+    expect(summaryPanelBody(failed)).toEqual({ error: failed.error, text: "- 前の要約" });
+  });
+  it("shows no text when a failed summary never had one", () => {
+    const failed: SummaryView = {
+      phase: "failed",
+      summary: summary({ status: "failed", summary: null }),
+      error: { message: "失敗", retryable: true },
+    };
+    expect(summaryPanelBody(failed)).toEqual({ error: failed.error, text: null });
+  });
+  it("shows the summary text when done", () => {
+    expect(summaryPanelBody(view("done", true))).toEqual({ error: null, text: "- 要点" });
+  });
+});
+
+describe("summaryAnnouncement", () => {
+  it.each([
+    ["idle", ""],
+    ["requesting", "要約を作成しています。数秒から1分ほどかかります。"],
+    ["polling", "要約を作成しています。数秒から1分ほどかかります。"],
+    ["done", "要約ができました。"],
+    ["slow", "時間がかかっています。「状況を確認」で最新の状態を読み込めます。"],
+    ["failed", ""],
+    ["loadFailed", ""],
+  ] as const)("announces %s", (phase, text) => {
+    expect(summaryAnnouncement(view(phase, phase === "done"))).toBe(text);
   });
 });
