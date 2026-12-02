@@ -703,3 +703,18 @@ test.describe("記事のAI要約", () => {
     await expect(card.getByText("- 要点の1行目")).toBeHidden();
   });
 });
+
+test("小さい画面でも記事の操作が1行に収まる", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const card = page.locator("article").first();
+  const names = ["既読にする", "あとで読む", "お気に入り", "要約する"];
+  const boxes = await Promise.all(
+    names.map((name) => card.getByRole("button", { name, exact: true }).boundingBox()),
+  );
+  for (const box of boxes) expect(box).not.toBeNull();
+  const tops = boxes.map((box) => Math.round(box!.y));
+  expect(new Set(tops).size, `button tops: ${tops.join(", ")}`).toBe(1);
+  const cardBox = (await card.boundingBox())!;
+  const last = boxes.at(-1)!;
+  expect(last.x + last.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
+});

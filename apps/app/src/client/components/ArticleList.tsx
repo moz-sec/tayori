@@ -1,8 +1,10 @@
-import { LuMail, LuStar } from "react-icons/lu";
+import { LuBookmark, LuCheck, LuMail, LuStar } from "react-icons/lu";
 import type { Article } from "../types";
 import { formatDate } from "../lib/format";
 import type { ArticleEmptyState } from "../lib/article-empty-state";
 import {
+  ARTICLE_ACTION,
+  ActionLabel,
   ArticleSummaryButton,
   ArticleSummaryPanel,
   useArticleSummaryControls,
@@ -173,10 +175,11 @@ function ArticleCard({
           </p>
         )}
         <ArticleSummaryPanel controls={summaryControls} />
-        <div className="mt-1 flex flex-wrap items-center gap-2">
+        <div className="mt-1 flex flex-nowrap items-center gap-1 sm:flex-wrap sm:gap-2">
           <button
-            className="btn btn-sm btn-ghost"
+            className={ARTICLE_ACTION}
             disabled={updatesDisabled}
+            aria-label={article.read ? "未読に戻す" : "既読にする"}
             onClick={() =>
               onUpdate(
                 article,
@@ -185,12 +188,17 @@ function ArticleCard({
               )
             }
           >
-            {article.read ? "未読に戻す" : "既読にする"}
+            <LuCheck aria-hidden="true" className="mr-1 shrink-0 sm:hidden" />
+            <ActionLabel
+              full={article.read ? "未読に戻す" : "既読にする"}
+              short={article.read ? "未読" : "既読"}
+            />
           </button>
           <button
-            className={`btn btn-sm btn-ghost ${article.readLater ? "text-primary" : ""}`}
+            className={`${ARTICLE_ACTION} ${article.readLater ? "text-primary" : ""}`}
             disabled={updatesDisabled}
             aria-pressed={article.readLater}
+            aria-label="あとで読む"
             onClick={() =>
               onUpdate(
                 article,
@@ -199,10 +207,20 @@ function ArticleCard({
               )
             }
           >
-            {article.readLater && <span aria-hidden="true">✓ </span>}あとで読む
+            {article.readLater && (
+              <span aria-hidden="true" className="hidden sm:inline">
+                ✓{" "}
+              </span>
+            )}
+            <LuBookmark
+              aria-hidden="true"
+              className="mr-1 shrink-0 sm:hidden"
+              fill={article.readLater ? "currentColor" : "none"}
+            />
+            <ActionLabel full="あとで読む" short="あとで" />
           </button>
           <button
-            className={`btn btn-sm btn-ghost ${article.starred ? "text-primary" : ""}`}
+            className={`${ARTICLE_ACTION} ${article.starred ? "text-primary" : ""}`}
             disabled={updatesDisabled}
             aria-pressed={article.starred}
             onClick={() =>
@@ -215,10 +233,10 @@ function ArticleCard({
           >
             <LuStar
               aria-hidden="true"
-              className="mr-1"
+              className="mr-1 shrink-0"
               fill={article.starred ? "currentColor" : "none"}
             />
-            お気に入り
+            <span className="truncate">お気に入り</span>
           </button>
           <ArticleSummaryButton controls={summaryControls} />
         </div>

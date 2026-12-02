@@ -6,6 +6,7 @@ import {
   summaryButtonLabel,
   summaryNotes,
   summaryPanelBody,
+  summaryShortLabel,
 } from "./ArticleSummary";
 
 const summary = (extra: Partial<SummaryDto> = {}): SummaryDto => ({
@@ -91,5 +92,18 @@ describe("summaryAnnouncement", () => {
     ["loadFailed", ""],
   ] as const)("announces %s", (phase, text) => {
     expect(summaryAnnouncement(view(phase, phase === "done"))).toBe(text);
+  });
+});
+
+describe("summaryShortLabel", () => {
+  it.each([
+    ["要約する", "要約"],
+    ["要約を作成中…", "作成中"],
+    ["要約を表示", "要約"],
+    ["要約を隠す", "隠す"],
+    ["状況を確認", "確認"],
+    ["読み込み直す", "再読込"],
+  ])("shortens %s for narrow screens", (full, short) => {
+    expect(summaryShortLabel(full)).toBe(short);
   });
 });

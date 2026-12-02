@@ -5,6 +5,40 @@ import type { SummaryView } from "../lib/summary-poller";
 import { isSummaryInProgress } from "../lib/summary";
 import { useArticleSummary } from "../lib/use-article-summary";
 
+/**
+ * Classes for the article action buttons. Narrower padding below sm keeps all four
+ * (read, read later, favorite, summary) on one row at 375px.
+ */
+export const ARTICLE_ACTION =
+  "btn btn-sm btn-ghost min-w-0 shrink flex-nowrap px-1.5 sm:shrink-0 sm:px-3";
+
+/**
+ * Visible label of an article action: the full text from sm up, a short one below.
+ * The button keeps the full text as its accessible name through aria-label.
+ */
+export function ActionLabel({ full, short }: { full: string; short: string }) {
+  return (
+    <>
+      <span className="hidden sm:inline">{full}</span>
+      <span className="truncate sm:hidden">{short}</span>
+    </>
+  );
+}
+
+const SHORT_SUMMARY_LABELS: Record<string, string> = {
+  要約する: "要約",
+  "要約を作成中…": "作成中",
+  要約を表示: "要約",
+  要約を隠す: "隠す",
+  状況を確認: "確認",
+  読み込み直す: "再読込",
+};
+
+/** Narrow-screen label for a summaryButtonLabel result. */
+export function summaryShortLabel(full: string): string {
+  return SHORT_SUMMARY_LABELS[full] ?? full;
+}
+
 /** Button text for the current summary state; initialStatus comes from the article list. */
 export function summaryButtonLabel(
   view: SummaryView,
@@ -113,18 +147,19 @@ export function ArticleSummaryButton({ controls }: { controls: Controls }) {
       {/* aria-disabled instead of disabled keeps keyboard focus on the button while it works. */}
       <button
         type="button"
-        className={`btn btn-sm btn-ghost ${controls.busy ? "btn-disabled" : ""}`}
+        className={`${ARTICLE_ACTION} ${controls.busy ? "btn-disabled" : ""}`}
         aria-disabled={controls.busy}
         aria-expanded={controls.open}
         aria-controls={controls.panelId}
+        aria-label={controls.label}
         onClick={controls.onClick}
       >
         {controls.busy ? (
           <span className="loading loading-spinner loading-xs mr-1" aria-hidden="true" />
         ) : (
-          <LuFileText aria-hidden="true" className="mr-1" />
+          <LuFileText aria-hidden="true" className="mr-1 shrink-0" />
         )}
-        {controls.label}
+        <ActionLabel full={controls.label} short={summaryShortLabel(controls.label)} />
       </button>
       <span role="status" aria-live="polite" className="sr-only">
         {summaryAnnouncement(controls.view)}
