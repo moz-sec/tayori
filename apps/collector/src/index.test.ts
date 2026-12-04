@@ -95,6 +95,11 @@ beforeEach(() => {
       sendBatch: vi.fn(),
       metrics: vi.fn(),
     },
+    AI: {
+      run: vi.fn(async () => {
+        throw new Error("AI not stubbed for this test");
+      }),
+    } as unknown as Ai,
   };
 });
 
@@ -659,4 +664,62 @@ it("logs stale fetch jobs without identifying data", async () => {
   await deliver({ schemaVersion: 1, type: "fetch", jobId: "private-job" });
   expect(logs).toHaveBeenCalledWith({ event: "fetch_result", outcome: "stale" });
   expect(JSON.stringify(logs.mock.calls)).not.toContain("private-job");
+});
+
+describe("article summary jobs", () => {
+  function seedSummary(status: string, leaseUntil: number | null) {
+    const t = Math.floor(now / 1000);
+    database.sqlite.exec(`
+      INSERT INTO sources(id, title, normalized_url) VALUES ('sum-src', 'S', 'https://example.com/sum-feed');
+      INSERT INTO item_keys(id, source_id, key_hash, first_seen_at) VALUES ('sum-a', 'sum-src', 'h', 1);
+      INSERT INTO articles(id, title, url, first_seen_at, expires_at) VALUES ('sum-a', 'A', 'https://example.com/a', 1, ${t + 86400});
+      INSERT INTO article_summaries(article_id, status, lease_until, requested_at) VALUES ('sum-a', '${status}', ${leaseUntil ?? "NULL"}, ${t - 7200});
+    `);
+  }
+  const status = () =>
+    database.sqlite
+      .prepare("SELECT status, error_code FROM article_summaries WHERE article_id = 'sum-a'")
+      .get();
+
+  it("processes a summarize message through the queue handler", async () => {
+    seedSummary("queued", null);
+    database.sqlite.exec(
+      `UPDATE article_summaries SET requested_at = ${Math.floor(now / 1000) - 10}`,
+    );
+    const body = `<html><body><article><p>${"記事の本文です。".repeat(60)}</p></article></body></html>`;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(body, { headers: { "content-type": "text/html" } })),
+    );
+    env.AI = { run: vi.fn(async () => ({ response: "- 要点" })) } as unknown as Ai;
+    await deliver({
+      schemaVersion: 1,
+      type: "summarize",
+      articleId: "sum-a",
+      requestedAt: Math.floor(now / 1000) - 10,
+    });
+    expect(status()).toEqual({ status: "done", error_code: null });
+  });
+
+  it("rejects a summarize message without a valid article id", async () => {
+    await expect(
+      deliver({ schemaVersion: 1, type: "summarize", articleId: "x".repeat(101), requestedAt: 1 }),
+    ).rejects.toThrow("Invalid queue message");
+  });
+
+  it("rejects a summarize message without the request time", async () => {
+    await expect(
+      deliver({
+        schemaVersion: 1,
+        type: "summarize",
+        articleId: "sum-a",
+      } as unknown as QueueMessage),
+    ).rejects.toThrow("Invalid queue message");
+  });
+
+  it("expires stale summary leases on the hourly tick", async () => {
+    seedSummary("running", Math.floor(now / 1000) - 1);
+    await deliver({ schemaVersion: 1, type: "tick", scheduledAt: ROUND });
+    expect(status()).toEqual({ status: "failed", error_code: "TIMEOUT" });
+  });
 });

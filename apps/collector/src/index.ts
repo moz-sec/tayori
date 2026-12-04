@@ -10,6 +10,7 @@ import {
 } from "@tayori/shared";
 import { readMonitoringSnapshot } from "./monitoring";
 import { FeedParseError, parseFeed, sha256, isSafeFeedTarget } from "./feed";
+import { expireSummaryLeases, processSummarize } from "./summary/job";
 
 const JOB_LEASE_SECONDS = 300;
 const HOUR_SECONDS = 3_600;
@@ -77,6 +78,12 @@ export default {
       try {
         if (value.type === "tick") {
           await processTick(env, value.scheduledAt, value.cursor);
+        } else if (value.type === "summarize") {
+          await processSummarize(
+            env,
+            { articleId: value.articleId, requestedAt: value.requestedAt },
+            { allowRunningRetry: message.attempts > 1 },
+          );
         } else {
           try {
             await processFetch(env, value.jobId, message.attempts > 1);
@@ -110,7 +117,12 @@ function isQueueMessage(value: unknown): value is QueueMessage {
         (typeof message.cursor === "string" && message.cursor.length <= 100))) ||
       (message.type === "fetch" &&
         typeof message.jobId === "string" &&
-        message.jobId.length <= 100))
+        message.jobId.length <= 100) ||
+      (message.type === "summarize" &&
+        typeof message.articleId === "string" &&
+        message.articleId.length <= 100 &&
+        Number.isSafeInteger(message.requestedAt) &&
+        Number(message.requestedAt) >= 0))
   );
 }
 
@@ -140,6 +152,7 @@ async function processTick(env: Env, scheduledAtMs: number, cursor?: string): Pr
          ORDER BY completed_at, id LIMIT 1000
        )`,
       ).bind(now - DEFAULT_RETENTION_DAYS * 86_400),
+      expireSummaryLeases(env.DB, now),
     ]);
   if (cursor === undefined) await purgeExpiredArticles(env.DB, now);
 

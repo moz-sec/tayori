@@ -38,6 +38,8 @@ export interface Article {
   starred: boolean;
   readLater: boolean;
   saved: boolean;
+  /** AI summary state; the summary itself is loaded from /articles/:id/summary. */
+  summaryStatus: "queued" | "running" | "done" | "failed" | null;
   version: number;
 }
 

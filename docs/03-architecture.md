@@ -55,9 +55,10 @@ Queues公式制限ページは保持期間を除きFree/Paid共通とし、consu
 
 ## 3. Queue設計
 
-- 1つのQueueを使い、`type: tick | fetch` と `schemaVersion: 1` で処理を分岐。
+- 1つのQueueを使い、`type: tick | fetch | summarize` と `schemaVersion: 1` で処理を分岐。
 - `tick`: 毎時投入。期限切れジョブ回収、取得期限の購読先を1ページ最大10件ずつ選定、期限切れ記事の小分け整理。必要に応じて継続用tickを送信する。
 - `fetch`: `jobId, sourceId, generation` を持つ。1メッセージ1購読先。
+- `summarize`: `articleId` を持つ。1メッセージ1記事。記事のAI要約を生成する（7章）。
 - 初期consumer batch sizeは1、concurrencyは1。アプリの取得タイムアウト20秒、全処理目標60秒以内。少数規模では並列度より整合性を優先。
 - 技術障害のQueue再試行は最大1回を設計案とする。429/5xxなど既知の取得失敗はD1に次回予定を記録してackする。
 - DLQは初期には置かない。消失・保持期限切れはD1の未完了ジョブから再作成する。
@@ -99,3 +100,20 @@ AccessでUIとAPI全体を保護する方針。メールPINを初期候補とす
 route・workers.dev・preview経由の収集起動を作らない。
 
 Cookie認証の更新APIは同一Origin確認、JSON Content-Type、CSRF対策を実施。APIレスポンスはprivate/no-store。秘密鍵・APIトークンをブラウザへ渡さない。
+
+## 7. 記事のAI要約
+
+利用者が記事の要約を依頼すると、app Workerが `article_summaries` の状態を `queued` にして、Queueへ `summarize` を送る。collectorは状態を `running` にしてから、次の順に処理する。
+
+1. 記事のURLからHTMLを取得する。取得の制約はRSS取得と同じく、HTTP(S)の公開URLだけを対象とし、リダイレクトのたびに宛先を検査する。応答は2MBと10秒までとする。
+2. Readability（linkedom）で本文を抽出する。200文字未満の場合は、本文がないものとして扱う。
+3. Workers AIの `@cf/google/gemma-4-26b-a4b-it` で要約する。入力は12,000文字まで、出力は800トークンまでとし、推論（thinking）は無効にする。
+4. 結果を `done` か `failed` で保存する。取得した本文は保存しない。
+
+app Workerで処理しない理由は、CPU時間にある。評価では、本文抽出のCPU時間がReadabilityで中央値26ms・最大71msとなり、
+Workers Freeの10msに収まらなかった。要約の待ち時間も最大59秒あった（Issue #87）。画面は要約の状態を数秒おきに取得して、完了を確かめる。
+
+Workers AIの消費は `daily_usage.reserved_ai_neurons` で管理し、1日8,000 Neuronsまでとする。依頼時に1件あたりの最悪値135 Neuronsを予約し、完了時に実際の消費量で精算する。
+上限エラー（3036）を受けたら、次の00:00 UTCまで新しい依頼を断る。tickは、リースが切れた `running` と、1時間以上処理されない `queued` を `failed / TIMEOUT` にする。
+この処理はその時刻のラウンドとして動き、Queue操作の予約に成功したtickでだけ実行する。条件を満たさない回は、次に条件を満たすtickまで状態が残る。
+`queued` のまま失効した要約はAIを呼んでいないので、予約したNeuronsをトリガーで返す。失効した要約はtickを待たずに再依頼できる。

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>Workersで個人開発のコストを抑える</title>
+    <style>
+      .x{color:red}
+    </style>
+  </head>
+  <body>
+    <header>
+      <nav><a href="/">ホーム</a> <a href="/about">このサイトについて</a> ナビゲーション項目</nav>
+    </header>
+    <main>
+      <article>
+        <h1>Workersで個人開発のコストを抑える</h1>
+        <p>
+          個人開発でCloudflare
+          Workersを使うと、無料枠の範囲で多くの機能を動かせます。この記事では、D1とQueuesを組み合わせて月額0円で運用した事例を紹介します。最初に構成の全体像を説明し、そのあとで料金に効いた判断を順に取り上げます。
+        </p>
+        <p>
+          D1の読み取り行数は1日500万行までが無料です。一覧画面で毎回全件を数えると上限に近づくため、未読数は集計済みの値を使うように変えました。この変更で、1日の読み取り行数はおよそ3分の1になりました。
+        </p>
+        <p>
+          Queuesは1日あたりの操作数に上限があります。毎時の定期実行で取得対象だけを投入するようにした結果、操作数は上限の2割以内に収まりました。今後は記事の要約にWorkers
+          AIを使うことも検討しています。
+        </p>
+      </article>
+    </main>
+    <footer>フッターの著作権表示 Copyright 2026</footer>
+    <script>
+      window.__tracking = "スクリプトの文字列";
+    </script>
+  </body>
+</html>
