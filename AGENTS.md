@@ -16,6 +16,8 @@ Please provide all answers in Japanese.
 
 - When creating or editing Japanese Markdown text, use yomiyasu or natural-japanese for proofreading if either skill is
   available in the user's environment.
+- If the text changes after proofreading, proofread the final version again.
+- In the completion report, state whether proofreading was performed and report its results.
 
 ## Pull Requests and Issues
 
