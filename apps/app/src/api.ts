@@ -608,7 +608,9 @@ api.post("/articles/:id/summary", async (c) => {
   const id = c.req.param("id");
   if (!(await loadArticle(db, id))) throw new ApiError(404, "ARTICLE_NOT_FOUND");
   const now = unixNow();
+  const onlyMissing = c.req.query("onlyMissing") === "true";
   const current = await loadSummary(db, id);
+  if (onlyMissing && current) return c.json({ data: summaryDto(current), skipped: true });
   if (current && summaryInFlight(current, now)) return c.json({ data: summaryDto(current) }, 200);
 
   const paused = await db
@@ -655,17 +657,17 @@ api.post("/articles/:id/summary", async (c) => {
       `INSERT INTO article_summaries(article_id, status, requested_at) VALUES (?, 'queued', ?)
        ON CONFLICT(article_id) DO UPDATE SET status = 'queued', error_code = NULL, lease_until = NULL,
          requested_at = excluded.requested_at, completed_at = NULL
-       WHERE article_summaries.status NOT IN ('queued', 'running')
+       WHERE ? = 0 AND (article_summaries.status NOT IN ('queued', 'running')
           OR (article_summaries.status = 'running' AND article_summaries.lease_until <= ?)
-          OR (article_summaries.status = 'queued' AND article_summaries.requested_at <= ?)
+          OR (article_summaries.status = 'queued' AND article_summaries.requested_at <= ?))
        RETURNING article_id`,
     )
-    .bind(id, now, now, now - SUMMARY_QUEUED_TIMEOUT_SECONDS)
+    .bind(id, now, Number(onlyMissing), now, now - SUMMARY_QUEUED_TIMEOUT_SECONDS)
     .first<{ article_id: string }>();
   if (!claimed) {
     await releaseSummaryBudget(db, day).run();
     const latest = await loadSummary(db, id);
-    return c.json({ data: latest ? summaryDto(latest) : null }, 200);
+    return c.json({ data: latest ? summaryDto(latest) : null, skipped: true }, 200);
   }
 
   try {
