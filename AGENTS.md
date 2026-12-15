@@ -30,6 +30,16 @@ Please provide all answers in Japanese.
   clearly state the reason.
 - Do not fill in missing information with guesses.
 
+- Include Mermaid diagrams in pull request descriptions when changes affect architecture, component relationships,
+  request flows, asynchronous processing, state transitions, database schemas, or deployment procedures.
+- Select diagram types appropriate to the changes, such as architecture diagrams, component diagrams, sequence
+  diagrams, state diagrams, ER diagrams, and flowcharts.
+- Show before-and-after diagrams when structural changes are significant.
+- Include failure paths, retries, concurrency control, and resource lifecycle management when relevant.
+- Base diagrams on the actual implementation and code diff, not assumptions.
+- Keep diagrams focused on the changes introduced by the PR.
+- Omit diagrams for trivial changes where visualization provides no additional value.
+
 ## Commit Attribution
 
 When Codex creates a commit containing changes it authored or co-authored, append
