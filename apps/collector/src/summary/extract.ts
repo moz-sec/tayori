@@ -25,6 +25,12 @@ type ArticleNode = {
   getAttribute?: (name: string) => string | null;
 };
 
+function listNumber(value: string | null | undefined, fallback: number): number {
+  if (!value || !/^[+-]?\d+$/.test(value.trim())) return fallback;
+  const number = Number(value);
+  return Number.isSafeInteger(number) ? number : fallback;
+}
+
 // Render only the article structure needed by the model. Never include link targets or image URLs.
 function markdown(node: ArticleNode): string {
   const tag = node.nodeName;
@@ -39,18 +45,23 @@ function markdown(node: ArticleNode): string {
   }
 
   if (tag === "UL" || tag === "OL") {
-    const start = Number(node.getAttribute?.("start") ?? 1);
-    const items = Array.from(node.childNodes)
-      .filter((child) => child.nodeName === "LI")
-      .map((child, index) => {
-        const marker = tag === "OL" ? `${start + index}. ` : "- ";
-        return (
-          marker +
-          markdown(child)
-            .trim()
-            .replaceAll("\n", "\n" + " ".repeat(marker.length))
-        );
-      });
+    const children = Array.from(node.childNodes).filter((child) => child.nodeName === "LI");
+    const reversed = node.getAttribute?.("reversed") != null;
+    let next = listNumber(node.getAttribute?.("start"), reversed ? children.length : 1);
+    const items = children.map((child) => {
+      let marker = "- ";
+      if (tag === "OL") {
+        const current = listNumber(child.getAttribute?.("value"), next);
+        marker = `${current}. `;
+        next = current + (reversed ? -1 : 1);
+      }
+      return (
+        marker +
+        markdown(child)
+          .trim()
+          .replaceAll("\n", "\n" + " ".repeat(marker.length))
+      );
+    });
     return "\n" + items.join("\n") + "\n";
   }
 
