@@ -13,10 +13,10 @@ describe("board removal migration", () => {
     db.exec(migration("0001_initial.sql"));
     db.exec(migration("0002_collection_schedule.sql"));
     db.exec(`
-      INSERT INTO sources(id, title, normalized_url) VALUES ('source', 'Source', 'https://example.com');
+      INSERT INTO sources(id, title, normalized_url) VALUES ('source', 'Source', 'https://tayori.invalid');
       INSERT INTO item_keys(id, source_id, key_hash, first_seen_at) VALUES ('a', 'source', 'hash', 1);
       INSERT INTO articles(id, title, url, first_seen_at, expires_at, read_at, starred, read_later)
-      VALUES ('a', 'Article', 'https://example.com/a', 1, 2, 3, 1, 1);
+      VALUES ('a', 'Article', 'https://tayori.invalid/a', 1, 2, 3, 1, 1);
       INSERT INTO boards(id, name) VALUES ('board', 'Board');
       INSERT INTO board_articles(board_id, article_id) VALUES ('board', 'a');
     `);

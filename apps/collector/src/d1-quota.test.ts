@@ -9,7 +9,7 @@ it("rethrows quota failures without recording a feed failure and repairs the job
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const db = sqliteD1();
   db.sqlite
-    .exec(`INSERT INTO sources(id,title,normalized_url,status,next_fetch_at) VALUES ('s','S','https://example.com/feed','active',0);
+    .exec(`INSERT INTO sources(id,title,normalized_url,status,next_fetch_at) VALUES ('s','S','https://tayori.invalid/feed','active',0);
     INSERT INTO fetch_jobs(id,source_id,generation,status,created_at) VALUES ('j','s',1,'pending',${now / 1000});`);
   const send = vi.fn(async (_message: QueueMessage) => ({
     metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },

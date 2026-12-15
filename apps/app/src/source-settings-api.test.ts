@@ -9,10 +9,10 @@ function database() {
   const db = sqliteD1();
   db.sqlite.exec(`
     INSERT INTO folders(id, name) VALUES ('folder', '移動先');
-    INSERT INTO sources(id, title, normalized_url) VALUES ('source', '元の名前', 'https://example.com/feed');
+    INSERT INTO sources(id, title, normalized_url) VALUES ('source', '元の名前', 'https://tayori.invalid/feed');
     INSERT INTO item_keys(id, source_id, key_hash, first_seen_at) VALUES ('article', 'source', 'hash', unixepoch());
     INSERT INTO articles(id, title, url, first_seen_at, expires_at, read_at, starred, read_later)
-      VALUES ('article', '記事', 'https://example.com/article', unixepoch(), unixepoch() + 3600, 123, 1, 1);
+      VALUES ('article', '記事', 'https://tayori.invalid/article', unixepoch(), unixepoch() + 3600, 123, 1, 1);
   `);
   return db;
 }
@@ -36,7 +36,7 @@ describe("subscription management API", () => {
         id: "source",
         title: "新しい名前",
         folderId: "folder",
-        url: "https://example.com/feed",
+        url: "https://tayori.invalid/feed",
       });
       expect(
         db.sqlite
@@ -187,7 +187,7 @@ describe("subscription URL correction", () => {
 
   function oldJob(db: ReturnType<typeof database>, status = "sent") {
     db.sqlite.exec(`UPDATE sources SET etag = 'old-etag', last_modified = 'old-modified',
-      last_checked_at = 120, last_success_at = 100, site_url = 'https://example.com/old',
+      last_checked_at = 120, last_success_at = 100, site_url = 'https://tayori.invalid/old',
       consecutive_failures = 3, last_error_code = 'http_503', last_error_at = 120`);
     db.sqlite
       .prepare(
@@ -228,7 +228,7 @@ describe("subscription URL correction", () => {
       const opened = (await list.json()).data[0];
       expect(opened.generation).toBe(1);
       const first = await patch(db, {
-        url: "https://example.com/first.xml",
+        url: "https://tayori.invalid/first.xml",
         expectedGeneration: opened.generation,
       });
       expect(first.status).toBe(200);
@@ -236,7 +236,7 @@ describe("subscription URL correction", () => {
       db.sqlite.exec(`UPDATE sources SET etag = 'new-etag', last_modified = 'new-modified';
         UPDATE fetch_jobs SET id = 'new-job' WHERE source_id = 'source' AND generation = 2;`);
       const stale = await patch(db, {
-        url: "https://example.com/stale.xml",
+        url: "https://tayori.invalid/stale.xml",
         expectedGeneration: opened.generation,
       });
       expect(stale.status).toBe(409);
@@ -246,7 +246,7 @@ describe("subscription URL correction", () => {
           .prepare("SELECT normalized_url, etag, last_modified, generation FROM sources")
           .get(),
       ).toEqual({
-        normalized_url: "https://example.com/first.xml",
+        normalized_url: "https://tayori.invalid/first.xml",
         etag: "new-etag",
         last_modified: "new-modified",
         generation: 2,
@@ -266,7 +266,7 @@ describe("subscription URL correction", () => {
       expect(
         (
           await patch(db, {
-            url: "https://example.com/accepted.xml",
+            url: "https://tayori.invalid/accepted.xml",
             expectedGeneration: current.generation,
           })
         ).status,
@@ -280,7 +280,7 @@ describe("subscription URL correction", () => {
     const db = database();
     try {
       const response = await patch(db, {
-        url: "https://example.com/new.xml",
+        url: "https://tayori.invalid/new.xml",
         expectedGeneration: undefined,
       });
       expect(response.status).toBe(400);
@@ -289,7 +289,7 @@ describe("subscription URL correction", () => {
       });
       expect(db.sqlite.prepare("SELECT generation, normalized_url FROM sources").get()).toEqual({
         generation: 1,
-        normalized_url: "https://example.com/feed",
+        normalized_url: "https://tayori.invalid/feed",
       });
     } finally {
       db.sqlite.close();
@@ -302,7 +302,7 @@ describe("subscription URL correction", () => {
       const db = database();
       try {
         const response = await patch(db, {
-          url: "https://example.com/new.xml",
+          url: "https://tayori.invalid/new.xml",
           expectedGeneration,
         });
         expect(response.status).toBe(400);
@@ -361,11 +361,11 @@ describe("subscription URL correction", () => {
       .mockRejectedValue(new Error("Must not fetch from PATCH"));
     try {
       oldJob(db);
-      const response = await patch(db, { url: "HTTPS://Example.COM:443/new.xml#fragment" });
+      const response = await patch(db, { url: "HTTPS://Tayori.INVALID:443/new.xml#fragment" });
       expect(response.status).toBe(200);
       expect((await response.json()).data).toMatchObject({
         id: "source",
-        url: "https://example.com/new.xml",
+        url: "https://tayori.invalid/new.xml",
         errorCode: null,
         lastCheckedAt: null,
         lastSuccessAt: null,
@@ -406,8 +406,8 @@ describe("subscription URL correction", () => {
     "file:///etc/passwd",
     "http://localhost/feed",
     "http://127.0.0.1/feed",
-    "https://user:password@example.com/feed",
-    "https://example.com/" + "a".repeat(2048),
+    "https://user:password@tayori.invalid/feed",
+    "https://tayori.invalid/" + "a".repeat(2048),
   ])("rejects an invalid or non-public URL: %s", async (url) => {
     const db = database();
     try {
@@ -418,7 +418,7 @@ describe("subscription URL correction", () => {
         db.sqlite
           .prepare("SELECT normalized_url, generation FROM sources WHERE id = 'source'")
           .get(),
-      ).toEqual({ normalized_url: "https://example.com/feed", generation: 1 });
+      ).toEqual({ normalized_url: "https://tayori.invalid/feed", generation: 1 });
     } finally {
       db.sqlite.close();
     }
@@ -429,10 +429,10 @@ describe("subscription URL correction", () => {
     try {
       oldJob(db);
       db.sqlite.exec(
-        "INSERT INTO sources(id, title, normalized_url) VALUES ('other', 'Other', 'https://example.com/other.xml')",
+        "INSERT INTO sources(id, title, normalized_url) VALUES ('other', 'Other', 'https://tayori.invalid/other.xml')",
       );
       const response = await patch(db, {
-        url: "https://EXAMPLE.com/other.xml#ignored",
+        url: "https://TAYORI.invalid/other.xml#ignored",
         title: "Must not save",
       });
       expect(response.status).toBe(409);
@@ -445,7 +445,7 @@ describe("subscription URL correction", () => {
           .get(),
       ).toMatchObject({
         title: "元の名前",
-        normalized_url: "https://example.com/feed",
+        normalized_url: "https://tayori.invalid/feed",
         generation: 1,
         etag: "old-etag",
       });
@@ -461,7 +461,7 @@ describe("subscription URL correction", () => {
     const db = database();
     try {
       oldJob(db);
-      const response = await patch(db, { url: "https://EXAMPLE.com:443/feed#ignored" });
+      const response = await patch(db, { url: "https://TAYORI.invalid:443/feed#ignored" });
       expect(response.status).toBe(200);
       expect(
         db.sqlite
@@ -470,7 +470,7 @@ describe("subscription URL correction", () => {
           )
           .get(),
       ).toEqual({
-        normalized_url: "https://example.com/feed",
+        normalized_url: "https://tayori.invalid/feed",
         etag: "old-etag",
         last_modified: "old-modified",
         consecutive_failures: 3,
@@ -493,7 +493,7 @@ describe("subscription URL correction", () => {
         }),
       );
       db.sqlite.exec("UPDATE sources SET retry_not_before = 9999999999");
-      const response = await patch(db, { url: "https://example.com/new.xml" });
+      const response = await patch(db, { url: "https://tayori.invalid/new.xml" });
       expect(response.status).toBe(200);
       expect((await response.json()).data.nextFetchAt).toBe("2026-11-06T01:22:00.000Z");
       expect(
@@ -510,7 +510,7 @@ describe("subscription URL correction", () => {
     const send = vi.fn().mockResolvedValue(undefined);
     try {
       oldJob(db);
-      expect((await patch(db, { url: "https://example.com/new.xml" }, send)).status).toBe(200);
+      expect((await patch(db, { url: "https://tayori.invalid/new.xml" }, send)).status).toBe(200);
       const job = db.sqlite
         .prepare(
           "SELECT id, generation, status FROM fetch_jobs WHERE source_id = 'source' AND id != 'old-job'",
@@ -538,14 +538,14 @@ describe("subscription URL correction", () => {
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(
         new Response(
-          '<rss version="2.0"><channel><title>New feed</title><item><guid>new</guid><title>New article</title><link>https://example.com/new-article</link></item></channel></rss>',
+          '<rss version="2.0"><channel><title>New feed</title><item><guid>new</guid><title>New article</title><link>https://tayori.invalid/new-article</link></item></channel></rss>',
           { status: 200 },
         ),
       );
     try {
-      expect((await patch(db, { url: "https://example.com/new.xml" }, send)).status).toBe(200);
+      expect((await patch(db, { url: "https://tayori.invalid/new.xml" }, send)).status).toBe(200);
       await deliver(db, send.mock.calls[0]![0]);
-      expect(fetcher).toHaveBeenCalledWith("https://example.com/new.xml", expect.anything());
+      expect(fetcher).toHaveBeenCalledWith("https://tayori.invalid/new.xml", expect.anything());
       expect(
         db.sqlite.prepare("SELECT count(*) AS n FROM articles WHERE title = 'New article'").get(),
       ).toEqual({ n: 1 });
@@ -564,14 +564,14 @@ describe("subscription URL correction", () => {
     const send = vi.fn().mockRejectedValue(new Error("queue unavailable"));
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect((await patch(db, { url: "https://example.com/new.xml" }, send)).status).toBe(200);
+      expect((await patch(db, { url: "https://tayori.invalid/new.xml" }, send)).status).toBe(200);
       expect(
         db.sqlite
           .prepare(
             "SELECT normalized_url, next_fetch_at <= unixepoch() AS due FROM sources WHERE id = 'source'",
           )
           .get(),
-      ).toEqual({ normalized_url: "https://example.com/new.xml", due: 1 });
+      ).toEqual({ normalized_url: "https://tayori.invalid/new.xml", due: 1 });
       expect(
         db.sqlite
           .prepare("SELECT status, generation FROM fetch_jobs WHERE source_id = 'source'")
@@ -591,13 +591,13 @@ describe("subscription URL correction", () => {
       db.sqlite.exec(
         "CREATE TRIGGER prevent_job_change BEFORE UPDATE ON fetch_jobs BEGIN SELECT RAISE(ABORT, 'job failure'); END",
       );
-      const response = await patch(db, { url: "https://example.com/new.xml" });
+      const response = await patch(db, { url: "https://tayori.invalid/new.xml" });
       expect(response.status).toBe(500);
       expect(
         db.sqlite
           .prepare("SELECT normalized_url, etag, generation FROM sources WHERE id = 'source'")
           .get(),
-      ).toEqual({ normalized_url: "https://example.com/feed", etag: "old-etag", generation: 1 });
+      ).toEqual({ normalized_url: "https://tayori.invalid/feed", etag: "old-etag", generation: 1 });
       expect(db.sqlite.prepare("SELECT status FROM fetch_jobs WHERE id = 'old-job'").get()).toEqual(
         { status: "sent" },
       );
@@ -617,12 +617,12 @@ describe("subscription URL correction", () => {
       }
     };
     try {
-      const response = await patch(db, { url: "https://example.com/new.xml" });
+      const response = await patch(db, { url: "https://tayori.invalid/new.xml" });
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({ error: { code: "SOURCE_VERSION_CONFLICT" } });
       expect(
         db.sqlite.prepare("SELECT title, normalized_url FROM sources WHERE id = 'source'").get(),
-      ).toEqual({ title: "別端末の名前", normalized_url: "https://example.com/feed" });
+      ).toEqual({ title: "別端末の名前", normalized_url: "https://tayori.invalid/feed" });
     } finally {
       db.sqlite.close();
     }
@@ -651,7 +651,7 @@ describe("subscription URL correction", () => {
       }
     };
     try {
-      const response = await patch(db, { url: "https://example.com/new.xml" });
+      const response = await patch(db, { url: "https://tayori.invalid/new.xml" });
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({ error: { code: "SOURCE_VERSION_CONFLICT" } });
       expect(
@@ -661,7 +661,7 @@ describe("subscription URL correction", () => {
           )
           .get(),
       ).toEqual({
-        normalized_url: "https://example.com/feed",
+        normalized_url: "https://tayori.invalid/feed",
         next_fetch_at: next,
         generation: 1,
         status: "active",
@@ -679,7 +679,7 @@ describe("subscription URL correction", () => {
       .mockRejectedValue(new Error("Must not fetch old URL"));
     try {
       oldJob(db);
-      expect((await patch(db, { url: "https://example.com/new.xml" })).status).toBe(200);
+      expect((await patch(db, { url: "https://tayori.invalid/new.xml" })).status).toBe(200);
       await deliver(db, { schemaVersion: 1, type: "fetch", jobId: "old-job" });
       expect(fetcher).not.toHaveBeenCalled();
     } finally {
@@ -692,9 +692,9 @@ describe("subscription URL correction", () => {
     const db = database();
     let corrected: Response | undefined;
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
-      corrected = await patch(db, { url: "https://example.com/new.xml" });
+      corrected = await patch(db, { url: "https://tayori.invalid/new.xml" });
       return new Response(
-        '<rss version="2.0"><channel><title>Old URL</title><item><guid>stale</guid><title>Stale</title><link>https://example.com/stale</link></item></channel></rss>',
+        '<rss version="2.0"><channel><title>Old URL</title><item><guid>stale</guid><title>Stale</title><link>https://tayori.invalid/stale</link></item></channel></rss>',
         {
           headers: { etag: "stale-etag" },
         },
@@ -713,7 +713,7 @@ describe("subscription URL correction", () => {
           .get(),
       ).toEqual({
         title: "元の名前",
-        normalized_url: "https://example.com/new.xml",
+        normalized_url: "https://tayori.invalid/new.xml",
         etag: null,
         last_success_at: null,
       });

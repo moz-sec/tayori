@@ -24,9 +24,9 @@ describe("removing the paused subscription state", () => {
   it("retains existing articles and jobs while rejecting new paused states", () => {
     const db = oldDatabase();
     try {
-      db.exec(`INSERT INTO sources(id, title, normalized_url) VALUES ('s', 'Feed', 'https://example.com/feed');
+      db.exec(`INSERT INTO sources(id, title, normalized_url) VALUES ('s', 'Feed', 'https://tayori.invalid/feed');
         INSERT INTO item_keys(id, source_id, key_hash, first_seen_at) VALUES ('a', 's', 'key', 1);
-        INSERT INTO articles(id, title, url, first_seen_at, expires_at) VALUES ('a', 'Article', 'https://example.com/a', 1, 2);
+        INSERT INTO articles(id, title, url, first_seen_at, expires_at) VALUES ('a', 'Article', 'https://tayori.invalid/a', 1, 2);
         INSERT INTO fetch_jobs(id, source_id, generation, status) VALUES ('j', 's', 1, 'pending');`);
       db.exec(migration);
       expect(db.prepare("SELECT COUNT(*) AS n FROM articles").get()).toEqual({ n: 1 });
@@ -35,7 +35,7 @@ describe("removing the paused subscription state", () => {
       expect(() => db.exec("UPDATE sources SET status = 'paused' WHERE id = 's'")).toThrow();
       expect(() =>
         db.exec(
-          "INSERT INTO sources(id,title,normalized_url,status) VALUES ('p','P','https://example.com/p','paused')",
+          "INSERT INTO sources(id,title,normalized_url,status) VALUES ('p','P','https://tayori.invalid/p','paused')",
         ),
       ).toThrow();
       db.exec("UPDATE sources SET status = 'archived' WHERE id = 's'");
@@ -50,7 +50,7 @@ describe("removing the paused subscription state", () => {
     const db = oldDatabase();
     try {
       db.exec(
-        "INSERT INTO sources(id,title,normalized_url,status) VALUES ('p','P','https://example.com/p','paused')",
+        "INSERT INTO sources(id,title,normalized_url,status) VALUES ('p','P','https://tayori.invalid/p','paused')",
       );
       expect(() => db.exec(migration)).toThrow();
       expect(db.prepare("SELECT status FROM sources WHERE id = 'p'").get()).toEqual({
@@ -91,7 +91,7 @@ describe("removing the paused subscription state", () => {
     const db = sqliteD1();
     try {
       db.sqlite.exec(
-        "INSERT INTO sources(id,title,normalized_url) VALUES ('s','Feed','https://example.com/feed')",
+        "INSERT INTO sources(id,title,normalized_url) VALUES ('s','Feed','https://tayori.invalid/feed')",
       );
       const response = await api.request(
         "http://localhost/api/v1/sources/s",

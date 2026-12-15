@@ -30,8 +30,8 @@ describe("collection settings API", () => {
     try {
       db.sqlite.exec(`
         INSERT INTO sources(id,title,normalized_url,next_fetch_at,retry_not_before) VALUES
-          ('active','正常','https://example.com/a',1,NULL),
-          ('retry','再試行','https://example.com/b',1,1793898000);
+          ('active','正常','https://tayori.invalid/a',1,NULL),
+          ('retry','再試行','https://tayori.invalid/b',1,1793898000);
         INSERT INTO fetch_jobs(id,source_id,generation,status,lease_until) VALUES ('running','active',1,'running',1793889900);
       `);
       const env = { DB: db.binding, JOBS: jobs } as unknown as Env;
@@ -64,7 +64,7 @@ describe("collection settings API", () => {
     const db = sqliteD1();
     try {
       db.sqlite.exec(
-        "INSERT INTO sources(id,title,normalized_url) VALUES ('source','test','https://example.com/feed')",
+        "INSERT INTO sources(id,title,normalized_url) VALUES ('source','test','https://tayori.invalid/feed')",
       );
       db.state.beforeQuery = (sql) => {
         if (sql.startsWith("UPDATE sources SET next_fetch_at"))
@@ -131,7 +131,7 @@ describe("collection settings API", () => {
     try {
       const env = { DB: db.binding } as Env;
       expect(
-        (await api.request(endpoint.replace("localhost", "tayori.example.com"), {}, env)).status,
+        (await api.request(endpoint.replace("localhost", "tayori.invalid"), {}, env)).status,
       ).toBe(503);
       expect(
         (

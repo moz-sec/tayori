@@ -99,7 +99,7 @@ it("keeps successful source creation when only initial dispatch hits quota", asy
     {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: "http://localhost" },
-      body: JSON.stringify({ url: "https://example.com/feed" }),
+      body: JSON.stringify({ url: "https://tayori.invalid/feed" }),
     },
     { DB: db.binding, JOBS: { send } } as unknown as Env,
   );

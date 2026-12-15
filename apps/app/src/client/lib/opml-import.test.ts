@@ -7,7 +7,11 @@ vi.mock("./api-client", () => ({ request: vi.fn() }));
 const mockRequest = vi.mocked(request);
 const entries = (count: number): ImportRow[] =>
   Array.from({ length: count }, (_, index) => ({
-    outline: { title: `Feed ${index}`, url: `https://example.com/feed/${index}`, folderPath: [] },
+    outline: {
+      title: `Feed ${index}`,
+      url: `https://tayori.invalid/feed/${index}`,
+      folderPath: [],
+    },
     status: "pending",
   }));
 
@@ -51,7 +55,7 @@ describe("OPML import results", () => {
     const first = await importOpmlRows(entries(3), progress);
     expect(summarizeImport(first.rows)).toBe("追加 1 件、登録済み 1 件、失敗 1 件、未処理 0 件");
     expect(first.rows[2].error).toContain("公開されているHTTP/HTTPS");
-    expect(first.rows[2].outline.url).toBe("https://example.com/feed/2");
+    expect(first.rows[2].outline.url).toBe("https://tayori.invalid/feed/2");
     expect(progress).toHaveBeenCalledOnce();
 
     mockRequest

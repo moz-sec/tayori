@@ -14,12 +14,7 @@ INSERT INTO sources (id, normalized_url, folder_id, title, site_url, status, nex
   ('demo-cncf', 'https://tayori.invalid/tayori-demo/cncf.xml', 'demo-cloud', 'CNCF（サンプル）', 'https://tayori.invalid/', 'active', 4102444800),
   ('demo-security-feed', 'https://tayori.invalid/tayori-demo/security.xml', 'demo-security', 'Security（サンプル）', 'https://tayori.invalid/', 'active', 4102444800),
   ('demo-unclassified', 'https://tayori.invalid/tayori-demo/updates.xml', NULL, '更新情報（サンプル）', 'https://tayori.invalid/', 'active', 4102444800)
-ON CONFLICT(id) DO UPDATE SET
-  normalized_url = CASE
-    WHEN sources.normalized_url = replace(excluded.normalized_url, 'tayori.invalid', 'example.com')
-    THEN excluded.normalized_url ELSE sources.normalized_url END,
-  site_url = CASE WHEN sources.site_url = 'https://example.com/'
-    THEN excluded.site_url ELSE sources.site_url END;
+ON CONFLICT(id) DO NOTHING;
 
 INSERT INTO item_keys (id, source_id, key_hash, first_seen_at) VALUES
   ('demo-article-1', 'demo-cloudflare', 'demo-key-1', unixepoch() - 600),
@@ -38,6 +33,4 @@ INSERT INTO articles (id, title, url, author, summary_text, published_at, read_a
   ('demo-article-5', '未分類の購読先から届いた記事（サンプル）', 'https://tayori.invalid/tayori-demo/5', NULL, NULL, unixepoch() - 14400, NULL, 0, 0, unixepoch() - 14400, unixepoch() + 604800),
   ('demo-article-6', 'お気に入りとあとで読むに保存した記事（サンプル）', 'https://tayori.invalid/tayori-demo/6', 'Tayori Demo', '両方の保存状態が有効な記事です。ボタンを押すと変更内容がローカルDBに保存されます。', unixepoch() - 18000, NULL, 1, 1, unixepoch() - 18000, unixepoch() + 604800)
 ON CONFLICT(id) DO UPDATE SET
-  url = CASE WHEN articles.url = replace(excluded.url, 'tayori.invalid', 'example.com')
-    THEN excluded.url ELSE articles.url END,
   expires_at = unixepoch() + 604800;

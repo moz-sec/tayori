@@ -15,10 +15,10 @@ let db: ReturnType<typeof sqliteD1>;
 
 function seed(status = "queued") {
   db.sqlite.exec(`
-    INSERT INTO sources(id, title, normalized_url) VALUES ('s', 'Source', 'https://example.com/feed');
+    INSERT INTO sources(id, title, normalized_url) VALUES ('s', 'Source', 'https://tayori.invalid/feed');
     INSERT INTO item_keys(id, source_id, key_hash, first_seen_at) VALUES ('a', 's', 'h', 1);
     INSERT INTO articles(id, title, url, first_seen_at, expires_at, content_hash)
-      VALUES ('a', 'A', 'https://example.com/a', 1, ${NOW + 86400}, 'hash-1');
+      VALUES ('a', 'A', 'https://tayori.invalid/a', 1, ${NOW + 86400}, 'hash-1');
     INSERT INTO article_summaries(article_id, status, requested_at) VALUES ('a', '${status}', ${REQUESTED_AT});
     INSERT INTO daily_usage(day_utc, reserved_ai_neurons) VALUES ('${DAY}', ${SUMMARY_NEURON_RESERVATION});
   `);
@@ -245,7 +245,7 @@ describe("processSummarize", () => {
 describe("expireSummaryLeases", () => {
   it("fails running summaries past their lease and queued ones older than an hour", async () => {
     db.sqlite.exec(`
-      INSERT INTO sources(id, title, normalized_url) VALUES ('s', 'Source', 'https://example.com/feed');
+      INSERT INTO sources(id, title, normalized_url) VALUES ('s', 'Source', 'https://tayori.invalid/feed');
       INSERT INTO item_keys(id, source_id, key_hash, first_seen_at) VALUES ('a','s','1',1), ('b','s','2',1), ('c','s','3',1), ('d','s','4',1);
       INSERT INTO articles(id, title, url, first_seen_at, expires_at) VALUES
         ('a','A','https://e.com/a',1,9e9), ('b','B','https://e.com/b',1,9e9), ('c','C','https://e.com/c',1,9e9), ('d','D','https://e.com/d',1,9e9);

@@ -112,7 +112,7 @@ export function SourceCreateForm({ folders, onSubmit, onPendingChange }: SourceC
             maxLength={2048}
             autoComplete="off"
             spellCheck={false}
-            placeholder="https://example.com/feed.xml"
+            placeholder="https://tayori.invalid/feed.xml"
             required
             aria-invalid={error?.field === "url" || undefined}
             aria-describedby={error?.field === "url" ? `${helpId} ${errorId}` : helpId}
