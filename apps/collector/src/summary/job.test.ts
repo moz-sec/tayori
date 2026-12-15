@@ -1,5 +1,7 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { SUMMARY_MODEL, SUMMARY_NEURON_RESERVATION } from "@tayori/shared";
+import { readFileSync } from "node:fs";
+import { URL } from "node:url";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_INPUT_CHARS, SUMMARY_MODEL, SUMMARY_NEURON_RESERVATION } from "@tayori/shared";
 import { sqliteD1 } from "../test/sqlite-d1";
 import { expireSummaryLeases, processSummarize } from "./job";
 
@@ -90,14 +92,32 @@ describe("processSummarize", () => {
     expect(reserved()).toBeCloseTo(actual);
   });
 
-  it("marks a summary of a truncated body as partial", async () => {
+  it("passes Markdown headings, lists and indented code to Workers AI", async () => {
     seed();
+    const html = readFileSync(new URL("./fixtures/article-ja.html", import.meta.url), "utf8");
+    const model = vi.fn(async (_name: string, _input: { messages: { content: string }[] }) => ({
+      response: "- 要点",
+    }));
+    await run({ run: model } as unknown as Ai, htmlFetcher(html));
+    const body = model.mock.calls[0][1].messages[1].content;
+    expect(body).toContain("## 読み取り行数を減らす\n");
+    expect(body).toContain(
+      "- 変更前は一覧を開くたびに全件を数える。\n- 変更後は集計済みの未読数を読む。",
+    );
+    expect(body).toContain("### 変更後の処理\n");
+    expect(body).toContain("```\nif (showUnread) {\n  return stats.unread;\n}\n```");
+    expect(summaryRow()).toMatchObject({ source_kind: "full", summary: "- 要点" });
+  });
+
+  it("marks the summary as partial when Markdown pushes the input over the limit", async () => {
+    seed();
+    const body = "あ".repeat(MAX_INPUT_CHARS - 5);
     const ai = aiReturning({ response: "- 要点" });
-    await run(ai, htmlFetcher(page("あ".repeat(12_001))));
+    await run(ai, htmlFetcher(page(body)));
     expect(summaryRow()).toMatchObject({
       status: "done",
       source_kind: "partial",
-      input_chars: 12000,
+      input_chars: MAX_INPUT_CHARS,
     });
   });
 

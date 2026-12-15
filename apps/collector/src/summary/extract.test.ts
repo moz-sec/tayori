@@ -21,6 +21,24 @@ describe("extractReadability", () => {
     expect(result.chars).toBe(result.text.length);
   });
 
+  it("keeps nested lists and fences longer than backticks inside code", () => {
+    const html = articleJa.replace(
+      "</article>",
+      '<ol start="3"><li>手順<ul><li>補足</li></ul></li></ol><pre>  a\n\n```\n\tb\n</pre></article>',
+    );
+    const result = extractReadability(html, "https://example.com/a");
+    expect(result.text).toContain("3. 手順\n   - 補足");
+    expect(result.text).toContain("````\n  a\n\n```\n\tb\n````");
+  });
+
+  it("does not count Markdown syntax toward the minimum article length", () => {
+    const html = `<html><body><article><pre>${"a".repeat(199)}</pre></article></body></html>`;
+    expect(extractReadability(html, "https://example.com/a")).toMatchObject({
+      ok: false,
+      reason: "too_short",
+    });
+  });
+
   it("marks a page without readable text as too_short", () => {
     const result = extractReadability(spa, "https://example.com/app");
     expect(result).toMatchObject({ ok: false, reason: "too_short" });
