@@ -79,7 +79,12 @@ IDはUUID等の不透明文字列、日時はUTCのUnix時刻（秒）に統一�
     completed_at。稼働中ジョブは購読先ごとに1件
 
 - テーブル: daily_usage
-  - 主な列・制約: day_utc PK, reserved_queue_ops, new_articles, observed_rows_read, observed_rows_written。上限付き原子的加算
+  - 主な列・制約: day_utc PK, reserved_queue_ops, reserved_ai_neurons, new_articles, observed_rows_read, observed_rows_written。上限付き原子的加算
+
+- テーブル: article_summaries
+  - 主な列・制約: article_id PK, status(queued/running/done/failed), summary, model, prompt_version, source_kind(full/partial),
+    input_chars, content_hash, error_code, neurons, lease_until, requested_at, completed_at
+  - 記事のAI要約。記事を削除するとトリガーで一緒に削除する。生成時の `content_hash`・`model`・`prompt_version` を保持し、現在の値と異なれば古い要約として扱う
 
 - テーブル: app_state
   - 主な列・制約: key PK, value。収集停止、整理カーソル、最終tick等の少数の状態
@@ -116,6 +121,7 @@ expires_at=first_seen_at+604800。read_atは保持に影響しない。
 - articles(read_at,first_seen_at DESC,id DESC)
 - articles(expires_at)、item_keys(source_id,key_hash) UNIQUE
 - fetch_jobs(status,lease_until)、fetch_jobs(source_id,generation)
+- article_summaries(status,lease_until)
 
 一覧はcursor pagination。OFFSETで全履歴を走査しない。フォルダ階層の検索は循環を排除した再帰CTEを候補とし、実測で読取行数を確認する。保存フラグの追加インデックスは必要になるまで増やさない。
 

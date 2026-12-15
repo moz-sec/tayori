@@ -3,11 +3,26 @@ export const MAX_FEED_RESPONSE_BYTES = 4 * 1024 * 1024;
 export const MAX_ARTICLES_PER_FEED = 200;
 export const MAX_QUEUE_OPERATIONS_PER_DAY = 8_000;
 
+/** Workers AI model and prompt used for article summaries (Issue #87). */
+export const SUMMARY_MODEL = "@cf/google/gemma-4-26b-a4b-it";
+/** Bump when the summary instructions change, so older summaries are reported as stale. */
+export const SUMMARY_PROMPT_VERSION = 1;
+/** Article characters sent to the model; longer bodies are truncated and marked partial. */
+export const MAX_INPUT_CHARS = 12_000;
+/** Daily Workers AI budget, leaving 2,000 of the 10,000 free Neurons for other use. */
+export const MAX_AI_NEURONS_PER_DAY = 8_000;
+/** Worst-case Neurons for one summary (12,000 input + 800 output tokens at gemma rates), reserved up front. */
+export const SUMMARY_NEURON_RESERVATION = 135;
+/** A queued summary that no consumer picked up within this time is treated as lost. */
+export const SUMMARY_QUEUED_TIMEOUT_SECONDS = 3_600;
+
 export type FeedFormat = "rss" | "atom" | "unknown";
 
 export type QueueMessage =
   | { schemaVersion: 1; type: "tick"; scheduledAt: number; cursor?: string }
-  | { schemaVersion: 1; type: "fetch"; jobId: string };
+  | { schemaVersion: 1; type: "fetch"; jobId: string }
+  /** requestedAt is article_summaries.requested_at of the request this message belongs to. */
+  | { schemaVersion: 1; type: "summarize"; articleId: string; requestedAt: number };
 
 export interface FeedSummary {
   id: string;

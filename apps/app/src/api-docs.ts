@@ -49,6 +49,16 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
     readLater: z.boolean(),
     saved: z.boolean(),
     version: z.number(),
+    summaryStatus: z.enum(["queued", "running", "done", "failed"]).nullable(),
+  });
+  const SummarySchema = z.object({
+    status: z.enum(["queued", "running", "done", "failed"]),
+    summary: z.string().nullable(),
+    sourceKind: z.enum(["full", "partial"]).nullable(),
+    errorCode: z.string().nullable(),
+    stale: z.boolean(),
+    requestedAt: z.string().datetime(),
+    completedAt: z.string().datetime().nullable(),
   });
   const dataResponse = <T extends z.ZodType>(schema: T) => z.object({ data: schema });
   const CollectionScheduleSchema = z.object({
@@ -418,6 +428,36 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
       200: jsonResponse(dataResponse(ArticleSchema), "更新後の記事です。"),
       404: jsonResponse(ErrorResponseSchema, "記事が見つかりません。"),
       409: jsonResponse(ErrorResponseSchema, "記事が別の更新で変更されています。"),
+    },
+  });
+  addOperation({
+    method: "get",
+    path: "/articles/{id}/summary",
+    summary: "記事のAI要約を取得",
+    description:
+      "要約を依頼していない記事はdataがnullです。staleは、記事・モデル・要約指示が生成後に変わったことを示します。",
+    request: { params: articleParams },
+    responses: {
+      200: jsonResponse(dataResponse(SummarySchema.nullable()), "要約の状態と結果です。"),
+      404: jsonResponse(ErrorResponseSchema, "記事が見つかりません。"),
+    },
+  });
+  addOperation({
+    method: "post",
+    path: "/articles/{id}/summary",
+    summary: "記事のAI要約を依頼",
+    description:
+      "記事のURLから本文を取得して要約するジョブを登録します。生成中なら登録せずに現在の状態を返し、生成済みなら再生成します。",
+    request: { params: articleParams },
+    responses: {
+      200: jsonResponse(dataResponse(SummarySchema), "すでに生成中の要約です。"),
+      202: jsonResponse(dataResponse(SummarySchema), "要約の生成を受け付けました。"),
+      404: jsonResponse(ErrorResponseSchema, "記事が見つかりません。"),
+      429: jsonResponse(
+        ErrorResponseSchema,
+        "AIまたはQueueの1日の上限に達しています（AI_DAILY_LIMIT、QUEUE_DAILY_LIMIT）。",
+      ),
+      503: jsonResponse(ErrorResponseSchema, "Queueへの登録に失敗しました。"),
     },
   });
   addOperation({
