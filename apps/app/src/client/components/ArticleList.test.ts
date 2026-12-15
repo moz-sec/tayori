@@ -11,6 +11,7 @@ const article: Article = {
   url: "https://example.com/article",
   author: null,
   summary: null,
+  summaryStatus: null,
   publishedAt: null,
   expiresAt: "2026-11-13T00:00:00Z",
   read: false,
@@ -32,6 +33,23 @@ const props = {
   onRetry: vi.fn(),
 };
 describe("article list feedback", () => {
+  it.each([
+    [null, "AI要約"],
+    ["queued", "要約待ち"],
+    ["running", "要約中"],
+    ["done", "要約を表示"],
+    ["failed", "要約に失敗"],
+  ] as const)("shows the summary action for %s alongside the feed text", (summaryStatus, label) => {
+    const html = renderToStaticMarkup(
+      createElement(ArticleList, {
+        ...props,
+        articles: [{ ...article, summary: "フィードの説明", summaryStatus }],
+      }),
+    );
+    expect(html).toContain("フィードの説明");
+    expect(html).toContain(label);
+    expect(html).toContain('aria-expanded="false"');
+  });
   it("does not claim an empty result or render old articles before a view finishes loading", () => {
     const html = renderToStaticMarkup(
       createElement(ArticleList, { ...props, articles: [article], loading: "initial" }),

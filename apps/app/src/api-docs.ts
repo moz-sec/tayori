@@ -447,10 +447,16 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
     path: "/articles/{id}/summary",
     summary: "記事のAI要約を依頼",
     description:
-      "記事のURLから本文を取得して要約するジョブを登録します。生成中なら登録せずに現在の状態を返し、生成済みなら再生成します。",
-    request: { params: articleParams },
+      "記事のURLから本文を取得して要約するジョブを登録します。生成中なら登録せずに現在の状態を返し、生成済みなら再生成します。onlyMissing=true の場合は未依頼の記事だけを受け付けます。",
+    request: {
+      params: articleParams,
+      query: z.object({ onlyMissing: z.enum(["true", "false"]).optional() }),
+    },
     responses: {
-      200: jsonResponse(dataResponse(SummarySchema), "すでに生成中の要約です。"),
+      200: jsonResponse(
+        z.object({ data: SummarySchema.nullable(), skipped: z.boolean().optional() }),
+        "依頼済みのため、新規登録しませんでした。",
+      ),
       202: jsonResponse(dataResponse(SummarySchema), "要約の生成を受け付けました。"),
       404: jsonResponse(ErrorResponseSchema, "記事が見つかりません。"),
       429: jsonResponse(

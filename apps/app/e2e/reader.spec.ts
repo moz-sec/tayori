@@ -611,3 +611,182 @@ test("小さい画面でもサイドバーをスクロールして収集設定�
   await settings.click();
   await expect(page.getByRole("dialog", { name: "設定", exact: true })).toBeVisible();
 });
+
+test("AI要約は操作時だけ依頼し、完了後は保存済みの結果を表示する", async ({ page }) => {
+  const article = page.locator("article").first();
+  const requestedAt = new Date().toISOString();
+  const methods: string[] = [];
+  await page.route("**/api/v1/articles/*/summary*", async (route) => {
+    const method = route.request().method();
+    methods.push(method);
+    if (method === "POST") {
+      expect(route.request().postDataJSON()).toEqual({});
+      await route.fulfill({ status: 202, json: { data: { status: "queued", requestedAt } } });
+    } else if (methods.length === 2) {
+      await route.fulfill({ json: { data: { status: "running", requestedAt } } });
+    } else {
+      await route.fulfill({
+        json: {
+          data: {
+            status: "done",
+            summary: "・最初の要点\n・次の要点",
+            sourceKind: "partial",
+            stale: false,
+          },
+        },
+      });
+    }
+  });
+  await article.getByRole("button", { name: "AI要約" }).click();
+  await expect(article.getByText("要約の生成を待っています…")).toBeVisible();
+  await expect(article.getByText("要約を生成しています…")).toBeVisible();
+  await expect(article.getByText("本文の一部から要約")).toBeVisible();
+  await article.getByRole("button", { name: "要約を閉じる" }).click();
+  await article.getByRole("button", { name: "要約を表示" }).click();
+  await expect(article.getByText(/最初の要点/)).toBeVisible();
+  expect(methods).toEqual(["POST", "GET", "GET", "GET"]);
+});
+
+test("古い要約を残したまま再生成の失敗と上限を区別する", async ({ page }) => {
+  const article = page.locator("article").first();
+  await page.route("**/api/v1/articles?*", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.data[0].summaryStatus = "done";
+    await route.fulfill({ response, json });
+  });
+  let posts = 0;
+  const saved = { summary: "保存した要点", stale: true, sourceKind: "full" };
+  await page.route("**/api/v1/articles/*/summary*", async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({ json: { data: { ...saved, status: "done" } } });
+      return;
+    }
+    posts++;
+    if (posts === 3) {
+      await route.fulfill({ status: 429, json: { error: { code: "AI_DAILY_LIMIT" } } });
+      return;
+    }
+    await route.fulfill({
+      json: {
+        data: {
+          ...saved,
+          status: "failed",
+          errorCode: posts === 1 ? "FETCH_HTTP_ERROR" : "AI_ERROR",
+        },
+      },
+    });
+  });
+  await page.reload();
+  await article.getByRole("button", { name: "要約を表示" }).click();
+  await expect(article.getByText(/古い要約です/)).toBeVisible();
+  expect(posts).toBe(0);
+  const regenerate = article.getByRole("button", { name: "要約を再生成" });
+  await regenerate.click();
+  await expect(
+    article.getByText("記事の本文を取得できませんでした。", { exact: false }),
+  ).toBeVisible();
+  await regenerate.click();
+  await expect(article.getByText(/要約を生成できませんでした/)).toBeVisible();
+  await regenerate.click();
+  await expect(article.getByText(/本日の要約の上限/)).toBeVisible();
+  await expect(article.getByText("保存した要点")).toBeVisible();
+  await expect(article.getByRole("link")).toHaveAttribute("href", /tayori.invalid/);
+  await expect(article.getByRole("button", { name: "既読にする" })).toBeEnabled();
+});
+
+test("要約依頼の応答が途切れたら再送せずに状態を確認する", async ({ page }) => {
+  const article = page.locator("article").first();
+  const methods: string[] = [];
+  await page.route("**/api/v1/articles/*/summary*", async (route) => {
+    methods.push(route.request().method());
+    if (methods.length === 1) await route.abort();
+    else await route.fulfill({ json: { data: { status: "done", summary: "受け付け済みの要約" } } });
+  });
+  await article.getByRole("button", { name: "AI要約" }).click();
+  await article.getByRole("button", { name: "状態を再確認" }).click();
+  await expect(article.getByText("受け付け済みの要約")).toBeVisible();
+  expect(methods).toEqual(["POST", "GET"]);
+});
+
+test("フォルダの一括要約は未依頼の読み込み済み記事だけを対象にする", async ({ page }) => {
+  await expect(page.getByRole("button", { name: "一括要約" })).toHaveCount(0);
+  await page.route("**/api/v1/articles?*", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    for (const [i, status] of ["done", "running", "queued", "failed"].entries())
+      json.data[i].summaryStatus = status;
+    await route.fulfill({ response, json });
+  });
+  const submitted: string[] = [];
+  await page.route("**/api/v1/articles/*/summary*", async (route) => {
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get("onlyMissing")).toBe("true");
+    submitted.push(url.pathname.split("/").at(-2)!);
+    await route.fulfill({ status: 202, json: { data: { status: "queued" } } });
+  });
+  await page.goto("/?folderId=parent");
+  await expect(page.locator("article")).toHaveCount(50);
+  await page.getByRole("button", { name: "一括要約" }).click();
+  await expect(page.getByRole("button", { name: "5件の要約を依頼" })).toBeVisible();
+  await page.getByRole("combobox", { name: "上から" }).selectOption("50");
+  expect(submitted).toHaveLength(0);
+  await page.getByRole("button", { name: "46件の要約を依頼" }).click();
+  await expect(page.getByText(/46件を受け付けました。依頼が完了/)).toBeVisible();
+  expect(submitted).toEqual(
+    Array.from({ length: 46 }, (_, i) => `article-${String(i + 5).padStart(2, "0")}`),
+  );
+  await expect(page.locator("article")).toHaveCount(50);
+});
+
+test("購読先で追加読み込みした記事を選択して一括要約を依頼できる", async ({ page }) => {
+  await page.goto("/?sourceId=seed-source");
+  await page.getByRole("button", { name: "さらに読み込む" }).click();
+  await expect(page.locator("article")).toHaveCount(55);
+  await page.getByRole("checkbox", { name: "「テスト記事 53」を選択" }).check();
+  await page.getByRole("button", { name: "一括要約" }).click();
+  await page.getByRole("button", { name: "1件の要約を依頼" }).click();
+  await expect(page.getByText(/1件を受け付けました。依頼が完了/)).toBeVisible();
+  await expect(
+    page.locator("article").nth(52).getByRole("button", { name: "要約待ち" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "AI要約", exact: true })).toHaveCount(54);
+});
+
+test("一括要約は依頼済みを除外し、日次上限で送信を止める", async ({ page }) => {
+  await page.goto("/?sourceId=seed-source");
+  let calls = 0;
+  await page.route("**/api/v1/articles/*/summary*", async (route) => {
+    calls++;
+    if (calls === 1) await route.fulfill({ json: { data: { status: "done" }, skipped: true } });
+    else await route.fulfill({ status: 429, json: { error: { code: "QUEUE_DAILY_LIMIT" } } });
+  });
+  await page.getByRole("button", { name: "一括要約" }).click();
+  await page.getByRole("button", { name: "5件の要約を依頼" }).click();
+  await expect(page.getByText(/本日の要約の上限/)).toBeVisible();
+  await expect(
+    page.locator("article").first().getByRole("button", { name: "要約を表示" }),
+  ).toBeVisible();
+  expect(calls).toBe(2);
+});
+
+test("一括要約を中止すると送信中の記事までで止まる", async ({ page }) => {
+  await page.goto("/?folderId=child");
+  let calls = 0;
+  let resume!: () => void;
+  const pause = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route("**/api/v1/articles/*/summary*", async (route) => {
+    calls++;
+    await pause;
+    await route.fulfill({ status: 202, json: { data: { status: "queued" } } });
+  });
+  await page.getByRole("button", { name: "一括要約" }).click();
+  await page.getByRole("button", { name: "5件の要約を依頼" }).click();
+  await expect.poll(() => calls).toBe(1);
+  await page.getByRole("button", { name: "残りを中止" }).click();
+  resume();
+  await expect(page.getByText(/1件を受け付けました。残りの依頼を中止/)).toBeVisible();
+  expect(calls).toBe(1);
+});

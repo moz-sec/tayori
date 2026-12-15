@@ -1,3 +1,4 @@
+import { ArticleSummary } from "./ArticleSummary";
 import { LuMail, LuStar } from "react-icons/lu";
 import type { Article } from "../types";
 import { formatDate } from "../lib/format";
@@ -17,6 +18,7 @@ interface ArticleListProps {
   selectionDisabled: boolean;
   onToggleSelection: (id: string) => void;
   onUpdate: (article: Article, changes: Record<string, unknown>, message: string) => void;
+  onSummaryStatus?: (id: string, status: Article["summaryStatus"]) => void;
   onLoadMore: () => void;
 }
 
@@ -37,6 +39,7 @@ export function ArticleList({
   selectedArticleIds,
   selectionDisabled,
   onToggleSelection,
+  onSummaryStatus,
   onUpdate,
   onLoadMore,
 }: ArticleListProps) {
@@ -90,6 +93,7 @@ export function ArticleList({
               selected={selectedIds.has(article.id)}
               selectionDisabled={selectionDisabled}
               onToggleSelection={onToggleSelection}
+              onSummaryStatus={onSummaryStatus}
               onUpdate={onUpdate}
             />
           ))}
@@ -113,6 +117,7 @@ function ArticleCard({
   selected,
   selectionDisabled,
   onToggleSelection,
+  onSummaryStatus,
   onUpdate,
 }: {
   article: Article;
@@ -120,6 +125,7 @@ function ArticleCard({
   selected: boolean;
   selectionDisabled: boolean;
   onToggleSelection: ArticleListProps["onToggleSelection"];
+  onSummaryStatus: ArticleListProps["onSummaryStatus"];
   onUpdate: ArticleListProps["onUpdate"];
 }) {
   return (
@@ -213,6 +219,11 @@ function ArticleCard({
             />
             お気に入り
           </button>
+          <ArticleSummary
+            onStatus={onSummaryStatus}
+            articleId={article.id}
+            summaryStatus={article.summaryStatus}
+          />
         </div>
       </div>
     </article>

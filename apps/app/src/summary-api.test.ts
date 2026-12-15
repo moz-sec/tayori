@@ -18,9 +18,9 @@ let sent: QueueMessage[];
 let send: ReturnType<typeof vi.fn>;
 
 const env = () => ({ DB: db.binding, JOBS: { send } }) as unknown as Env;
-const post = (id = "a") =>
+const post = (id = "a", query = "") =>
   api.request(
-    `http://localhost/api/v1/articles/${id}/summary`,
+    `http://localhost/api/v1/articles/${id}/summary${query}`,
     {
       method: "POST",
       headers: { Origin: "http://localhost", "Content-Type": "application/json" },
@@ -71,6 +71,44 @@ describe("POST /articles/:id/summary", () => {
     expect(sent).toEqual([
       { schemaVersion: 1, type: "summarize", articleId: "a", requestedAt: NOW },
     ]);
+    expect(usage()).toEqual({ q: 4, n: SUMMARY_NEURON_RESERVATION });
+  });
+
+  it.each(["queued", "running", "done", "failed"])(
+    "onlyMissing skips %s without reserving budget",
+    async (status) => {
+      db.sqlite
+        .prepare("INSERT INTO article_summaries(article_id,status,requested_at) VALUES ('a', ?, ?)")
+        .run(status, NOW - 7200);
+      const response = await post("a", "?onlyMissing=true");
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({ skipped: true, data: { status } });
+      expect(sent).toHaveLength(0);
+      expect(usage()).toBeUndefined();
+    },
+  );
+
+  it("releases the reservation if another request finishes before onlyMissing claims the article", async () => {
+    db.sqlite.exec(`
+      CREATE TRIGGER concurrent_summary AFTER INSERT ON daily_usage BEGIN
+        INSERT INTO article_summaries(article_id, status, requested_at, summary)
+        VALUES ('a', 'done', ${NOW}, '保存済み');
+      END;
+    `);
+    const response = await post("a", "?onlyMissing=true");
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      skipped: true,
+      data: { status: "done", summary: "保存済み" },
+    });
+    expect(sent).toHaveLength(0);
+    expect(usage()).toEqual({ q: 0, n: 0 });
+  });
+
+  it("onlyMissing queues a previously unrequested article once", async () => {
+    expect((await post("a", "?onlyMissing=true")).status).toBe(202);
+    expect((await post("a", "?onlyMissing=true")).status).toBe(200);
+    expect(sent).toHaveLength(1);
     expect(usage()).toEqual({ q: 4, n: SUMMARY_NEURON_RESERVATION });
   });
 

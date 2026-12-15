@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { LuPanelLeftOpen, LuRefreshCw } from "react-icons/lu";
 import { articleEmptyState } from "./lib/article-empty-state";
+import { BulkSummary } from "./components/BulkSummary";
 import { ArticleList } from "./components/ArticleList";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarPanel } from "./components/SidebarPanel";
@@ -67,6 +68,11 @@ export function App() {
     dialogOpenRef.current = !!folderDialog || !!sourceDialog || collectionSettingsOpen;
   }, [folderDialog, sourceDialog, collectionSettingsOpen]);
   const [articles, setArticles] = useState<Article[]>([]);
+  const updateSummaryStatus = useCallback((id: string, summaryStatus: Article["summaryStatus"]) => {
+    setArticles((items) =>
+      items.map((article) => (article.id === id ? { ...article, summaryStatus } : article)),
+    );
+  }, []);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [retentionDays, setRetentionDays] = useState(7);
   const [status, setStatus] = useState<{
@@ -683,7 +689,18 @@ export function App() {
             </div>
           )}
 
+          {(folderId || sourceId) && viewReady && (
+            <BulkSummary
+              key={currentView}
+              articles={articles}
+              selectedIds={selectedArticleIds}
+              disabled={reloading || !!currentFeedback?.error}
+              onStatus={updateSummaryStatus}
+            />
+          )}
+
           <ArticleList
+            onSummaryStatus={updateSummaryStatus}
             articles={viewReady ? articles : []}
             nextCursor={viewReady ? nextCursor : null}
             loading={listLoading}

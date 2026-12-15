@@ -71,7 +71,8 @@
 
 - Method / Path: POST /articles/:id/summary
   - 入力・役割: AI要約の生成を依頼する。生成中なら登録せずに現在の状態を返し、生成済みなら再生成する
-  - 成功: 202（受付）、200（生成中）
+  - 一括要約では、記事ごとに `onlyMissing=true` を指定する。依頼済みの記事は、前回の生成に失敗した場合も再生成せず、`skipped: true` と現在の状態を返す
+  - 成功: 202（受付）、200（依頼済み）
 
 - Method / Path: POST /articles/read
   - 入力・役割: articleIds（最大50）、read
