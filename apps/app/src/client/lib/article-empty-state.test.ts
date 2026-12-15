@@ -5,7 +5,7 @@ const source: Source = {
   id: "s1",
   folderId: "child",
   title: "技術",
-  url: "https://example.com/feed",
+  url: "https://tayori.invalid/feed",
   status: "active",
   unreadCount: 0,
   lastCheckedAt: null,

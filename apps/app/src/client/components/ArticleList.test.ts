@@ -8,7 +8,7 @@ const article: Article = {
   sourceId: "s1",
   sourceTitle: "購読",
   title: "保持する記事",
-  url: "https://example.com/article",
+  url: "https://tayori.invalid/article",
   author: null,
   summary: null,
   summaryStatus: null,

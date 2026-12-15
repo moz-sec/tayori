@@ -3,9 +3,9 @@ import { sqliteD1 } from "../test/sqlite-d1";
 
 function seedArticle(db: ReturnType<typeof sqliteD1>) {
   db.sqlite.exec(`
-    INSERT INTO sources(id, title, normalized_url) VALUES ('s', 'Source', 'https://example.com/feed');
+    INSERT INTO sources(id, title, normalized_url) VALUES ('s', 'Source', 'https://tayori.invalid/feed');
     INSERT INTO item_keys(id, source_id, key_hash, first_seen_at) VALUES ('a', 's', 'h', 1);
-    INSERT INTO articles(id, title, url, first_seen_at, expires_at) VALUES ('a', 'A', 'https://example.com/a', 1, 2);
+    INSERT INTO articles(id, title, url, first_seen_at, expires_at) VALUES ('a', 'A', 'https://tayori.invalid/a', 1, 2);
   `);
 }
 

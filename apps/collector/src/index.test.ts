@@ -21,7 +21,7 @@ function feed(count: number, title = "Article", first = 0): string {
   return `<rss version="2.0"><channel><title>Feed</title>${Array.from(
     { length: count },
     (_, i) =>
-      `<item><guid>entry-${first + i}</guid><title>${title} ${first + i}</title><link>https://example.com/post/${first + i}</link><pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate></item>`,
+      `<item><guid>entry-${first + i}</guid><title>${title} ${first + i}</title><link>https://tayori.invalid/post/${first + i}</link><pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate></item>`,
   ).join("")}</channel></rss>`;
 }
 
@@ -31,7 +31,7 @@ function source(id: string, status = "active", nextFetch = 0): void {
     .prepare(
       "INSERT INTO sources(id, title, normalized_url, status, next_fetch_at) VALUES (?, ?, ?, ?, ?)",
     )
-    .run(id, id, `https://example.com/${id}.xml`, status, nextFetch);
+    .run(id, id, `https://tayori.invalid/${id}.xml`, status, nextFetch);
 }
 
 /** Simulates the API's atomic setting save while retaining failure deadlines. */
@@ -670,9 +670,9 @@ describe("article summary jobs", () => {
   function seedSummary(status: string, leaseUntil: number | null) {
     const t = Math.floor(now / 1000);
     database.sqlite.exec(`
-      INSERT INTO sources(id, title, normalized_url) VALUES ('sum-src', 'S', 'https://example.com/sum-feed');
+      INSERT INTO sources(id, title, normalized_url) VALUES ('sum-src', 'S', 'https://tayori.invalid/sum-feed');
       INSERT INTO item_keys(id, source_id, key_hash, first_seen_at) VALUES ('sum-a', 'sum-src', 'h', 1);
-      INSERT INTO articles(id, title, url, first_seen_at, expires_at) VALUES ('sum-a', 'A', 'https://example.com/a', 1, ${t + 86400});
+      INSERT INTO articles(id, title, url, first_seen_at, expires_at) VALUES ('sum-a', 'A', 'https://tayori.invalid/a', 1, ${t + 86400});
       INSERT INTO article_summaries(article_id, status, lease_until, requested_at) VALUES ('sum-a', '${status}', ${leaseUntil ?? "NULL"}, ${t - 7200});
     `);
   }

@@ -9,7 +9,7 @@ const source: Source = {
   generation: 1,
   folderId: null,
   title: "Feed",
-  url: "https://example.com/feed",
+  url: "https://tayori.invalid/feed",
   status: "active",
   unreadCount: 0,
   lastCheckedAt: "2026-11-01T11:30:00Z",

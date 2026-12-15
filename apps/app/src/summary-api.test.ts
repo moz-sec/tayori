@@ -48,10 +48,10 @@ beforeEach(() => {
     sent.push(message);
   });
   db.sqlite.exec(`
-    INSERT INTO sources(id, title, normalized_url) VALUES ('s', 'Source', 'https://example.com/feed');
+    INSERT INTO sources(id, title, normalized_url) VALUES ('s', 'Source', 'https://tayori.invalid/feed');
     INSERT INTO item_keys(id, source_id, key_hash, first_seen_at) VALUES ('a', 's', 'h', 1);
     INSERT INTO articles(id, title, url, first_seen_at, expires_at, content_hash)
-      VALUES ('a', 'A', 'https://example.com/a', 1, ${NOW + 86400}, 'hash-1');
+      VALUES ('a', 'A', 'https://tayori.invalid/a', 1, ${NOW + 86400}, 'hash-1');
   `);
 });
 

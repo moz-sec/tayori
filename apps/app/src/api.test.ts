@@ -44,7 +44,7 @@ describe("source API database errors", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json", Origin: "http://localhost" },
-        body: JSON.stringify({ url: "https://example.com/feed.xml" }),
+        body: JSON.stringify({ url: "https://tayori.invalid/feed.xml" }),
       },
       { DB: db } as Env,
     );
@@ -62,7 +62,7 @@ describe("source API database errors", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json", Origin: "http://localhost" },
-        body: JSON.stringify({ url: "https://example.com/feed.xml" }),
+        body: JSON.stringify({ url: "https://tayori.invalid/feed.xml" }),
       },
       { DB: db } as Env,
     );
@@ -143,7 +143,7 @@ describe("initial feed fetch scheduling", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json", Origin: "http://localhost" },
-        body: JSON.stringify({ url: "https://example.com/feed.xml" }),
+        body: JSON.stringify({ url: "https://tayori.invalid/feed.xml" }),
       },
       { DB: db, JOBS: { send } } as unknown as Env,
     );
@@ -165,7 +165,7 @@ describe("initial feed fetch scheduling", () => {
         {
           method: "POST",
           headers: { "Content-Type": "application/json", Origin: "http://localhost" },
-          body: JSON.stringify({ url: "https://example.com/feed.xml" }),
+          body: JSON.stringify({ url: "https://tayori.invalid/feed.xml" }),
         },
         { DB: db, JOBS: { send } } as unknown as Env,
       );
@@ -187,7 +187,7 @@ describe("initial feed fetch scheduling", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json", Origin: "http://localhost" },
-        body: JSON.stringify({ url: "https://example.com/feed.xml" }),
+        body: JSON.stringify({ url: "https://tayori.invalid/feed.xml" }),
       },
       { DB: db, JOBS: { send } } as unknown as Env,
     );
@@ -210,7 +210,7 @@ describe("initial feed fetch scheduling", () => {
         END`);
       } else {
         database.sqlite
-          .exec(`INSERT INTO sources(id, title, normalized_url) VALUES ('other-source', 'Other', 'https://example.com/other.xml');
+          .exec(`INSERT INTO sources(id, title, normalized_url) VALUES ('other-source', 'Other', 'https://tayori.invalid/other.xml');
           INSERT INTO fetch_jobs(id, source_id, generation, status) VALUES ('existing-job', 'other-source', 1, 'pending');`);
       }
       const send = vi.fn(async (_message: QueueMessage) => ({
@@ -222,7 +222,7 @@ describe("initial feed fetch scheduling", () => {
           {
             method: "POST",
             headers: { "Content-Type": "application/json", Origin: "http://localhost" },
-            body: JSON.stringify({ url: "https://example.com/feed.xml" }),
+            body: JSON.stringify({ url: "https://tayori.invalid/feed.xml" }),
           },
           { DB: database.binding, JOBS: { send } } as unknown as Env,
         );
@@ -270,7 +270,7 @@ describe("initial feed fetch scheduling", () => {
           method: "POST",
           headers: { "Content-Type": "application/json", Origin: "http://localhost" },
           body: JSON.stringify({
-            sources: [{ url: "https://example.com/import.xml", title: "Imported feed" }],
+            sources: [{ url: "https://tayori.invalid/import.xml", title: "Imported feed" }],
           }),
         },
         { DB: database.binding, JOBS: { send } } as unknown as Env,
@@ -293,7 +293,7 @@ describe("initial feed fetch scheduling", () => {
         database.sqlite
           .prepare("SELECT normalized_url FROM sources WHERE id = ?")
           .get(job!.source_id),
-      ).toEqual({ normalized_url: "https://example.com/import.xml" });
+      ).toEqual({ normalized_url: "https://tayori.invalid/import.xml" });
     } finally {
       database.sqlite.close();
     }
@@ -393,7 +393,7 @@ describe("initial fetch dispatch racing with the hourly tick", () => {
         {
           method: "POST",
           headers: { "Content-Type": "application/json", Origin: "http://localhost" },
-          body: JSON.stringify({ url: "https://example.com/feed.xml" }),
+          body: JSON.stringify({ url: "https://tayori.invalid/feed.xml" }),
         },
         env as unknown as Env,
       );
@@ -430,9 +430,9 @@ describe("source unread counts", () => {
     try {
       database.sqlite.exec(`
         INSERT INTO sources(id, title, normalized_url, status, last_checked_at, last_success_at, next_fetch_at, last_error_code, consecutive_failures)
-        VALUES ('active', 'Active', 'https://example.com/a', 'active', ${now - 60}, ${now - 3600}, ${now + 3600}, 'http_503', 2),
-               ('archived', 'Archived', 'https://example.com/c', 'archived', NULL, NULL, ${now}, NULL, 0),
-               ('empty', 'Empty', 'https://example.com/d', 'active', NULL, NULL, ${now}, NULL, 0);
+        VALUES ('active', 'Active', 'https://tayori.invalid/a', 'active', ${now - 60}, ${now - 3600}, ${now + 3600}, 'http_503', 2),
+               ('archived', 'Archived', 'https://tayori.invalid/c', 'archived', NULL, NULL, ${now}, NULL, 0),
+               ('empty', 'Empty', 'https://tayori.invalid/d', 'active', NULL, NULL, ${now}, NULL, 0);
       `);
       const fixtures = [
         ["fresh", "active", now + 1, null, 0, 0],
@@ -454,7 +454,7 @@ describe("source unread counts", () => {
           .prepare(
             "INSERT INTO articles(id, title, url, first_seen_at, expires_at, read_at, starred, read_later) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
           )
-          .run(id, id, "https://example.com/" + id, now, expires, readAt, starred, later);
+          .run(id, id, "https://tayori.invalid/" + id, now, expires, readAt, starred, later);
       }
       const response = await api.request("http://localhost/api/v1/sources", {}, {
         DB: database.binding,

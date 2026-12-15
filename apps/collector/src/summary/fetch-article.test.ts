@@ -20,11 +20,11 @@ const html = { "content-type": "text/html; charset=utf-8" };
 describe("fetchArticleHtml", () => {
   it("returns the html and final url for a 200 text/html response", async () => {
     const { fetcher } = scripted([{ status: 200, headers: html, body: "<p>hi</p>" }]);
-    const result = await fetchArticleHtml("https://example.com/a", fetcher);
+    const result = await fetchArticleHtml("https://tayori.invalid/a", fetcher);
     expect(result).toEqual({
       ok: true,
       html: "<p>hi</p>",
-      finalUrl: "https://example.com/a",
+      finalUrl: "https://tayori.invalid/a",
       status: 200,
     });
   });
@@ -34,16 +34,16 @@ describe("fetchArticleHtml", () => {
       { status: 301, headers: { location: "/b" } },
       { status: 200, headers: html, body: "ok" },
     ]);
-    const result = await fetchArticleHtml("https://example.com/a", fetcher);
-    expect(calls).toEqual(["https://example.com/a", "https://example.com/b"]);
-    expect(result).toMatchObject({ ok: true, finalUrl: "https://example.com/b" });
+    const result = await fetchArticleHtml("https://tayori.invalid/a", fetcher);
+    expect(calls).toEqual(["https://tayori.invalid/a", "https://tayori.invalid/b"]);
+    expect(result).toMatchObject({ ok: true, finalUrl: "https://tayori.invalid/b" });
   });
 
   it("blocks a redirect to a loopback address without fetching it", async () => {
     const { fetcher, calls } = scripted([
       { status: 301, headers: { location: "http://127.0.0.1/" } },
     ]);
-    const result = await fetchArticleHtml("https://example.com/a", fetcher);
+    const result = await fetchArticleHtml("https://tayori.invalid/a", fetcher);
     expect(result).toEqual({ ok: false, reason: "blocked_redirect" });
     expect(calls).toHaveLength(1);
   });
@@ -54,7 +54,7 @@ describe("fetchArticleHtml", () => {
       headers: { location: `/r${i}` },
     }));
     const { fetcher, calls } = scripted(steps);
-    const result = await fetchArticleHtml("https://example.com/a", fetcher);
+    const result = await fetchArticleHtml("https://tayori.invalid/a", fetcher);
     expect(result).toEqual({ ok: false, reason: "too_many_redirects" });
     expect(calls).toHaveLength(6);
   });
@@ -63,7 +63,7 @@ describe("fetchArticleHtml", () => {
     const { fetcher } = scripted([
       { status: 200, headers: { "content-type": "application/pdf" }, body: "%PDF" },
     ]);
-    expect(await fetchArticleHtml("https://example.com/a.pdf", fetcher)).toEqual({
+    expect(await fetchArticleHtml("https://tayori.invalid/a.pdf", fetcher)).toEqual({
       ok: false,
       reason: "not_html",
     });
@@ -73,7 +73,7 @@ describe("fetchArticleHtml", () => {
     const { fetcher } = scripted([
       { status: 200, headers: { ...html, "content-length": "3000000" }, body: "x" },
     ]);
-    expect(await fetchArticleHtml("https://example.com/a", fetcher)).toEqual({
+    expect(await fetchArticleHtml("https://tayori.invalid/a", fetcher)).toEqual({
       ok: false,
       reason: "too_large",
     });
@@ -82,7 +82,7 @@ describe("fetchArticleHtml", () => {
   it("rejects a streamed body over 2MB without a content-length", async () => {
     const big = "a".repeat(2_000_001);
     const { fetcher } = scripted([{ status: 200, headers: html, body: big }]);
-    expect(await fetchArticleHtml("https://example.com/a", fetcher)).toEqual({
+    expect(await fetchArticleHtml("https://tayori.invalid/a", fetcher)).toEqual({
       ok: false,
       reason: "too_large",
     });
@@ -107,7 +107,7 @@ describe("fetchArticleHtml", () => {
 
   it("reports http errors with the status", async () => {
     const { fetcher } = scripted([{ status: 404, headers: html, body: "nope" }]);
-    expect(await fetchArticleHtml("https://example.com/a", fetcher)).toEqual({
+    expect(await fetchArticleHtml("https://tayori.invalid/a", fetcher)).toEqual({
       ok: false,
       reason: "http_error",
       status: 404,
@@ -118,7 +118,7 @@ describe("fetchArticleHtml", () => {
     const fetcher = (async () => {
       throw new TypeError("connection reset");
     }) as typeof fetch;
-    expect(await fetchArticleHtml("https://example.com/a", fetcher)).toEqual({
+    expect(await fetchArticleHtml("https://tayori.invalid/a", fetcher)).toEqual({
       ok: false,
       reason: "network_error",
     });
@@ -129,7 +129,7 @@ describe("fetchArticleHtml", () => {
     const { fetcher } = scripted([
       { status: 200, headers: { "content-type": "text/html; charset=Shift_JIS" }, body },
     ]);
-    expect(await fetchArticleHtml("https://example.com/a", fetcher)).toMatchObject({
+    expect(await fetchArticleHtml("https://tayori.invalid/a", fetcher)).toMatchObject({
       ok: true,
       html: "日本",
     });
@@ -139,7 +139,7 @@ describe("fetchArticleHtml", () => {
     const head = new TextEncoder().encode('<meta charset="shift_jis">');
     const body = new Uint8Array([...head, 0x93, 0xfa, 0x96, 0x7b]);
     const { fetcher } = scripted([{ status: 200, headers: { "content-type": "text/html" }, body }]);
-    const result = await fetchArticleHtml("https://example.com/a", fetcher);
+    const result = await fetchArticleHtml("https://tayori.invalid/a", fetcher);
     expect(result).toMatchObject({ ok: true });
     expect(result.ok && result.html.endsWith("日本")).toBe(true);
   });
@@ -149,7 +149,7 @@ describe("fetchArticleHtml", () => {
     const [open, close] = ["<!" + "--", "--" + ">"];
     const body = `${open} <meta charset="x-made-up"> ${close}<meta charset="utf-8"><p>日本</p>`;
     const { fetcher } = scripted([{ status: 200, headers: { "content-type": "text/html" }, body }]);
-    const result = await fetchArticleHtml("https://example.com/a", fetcher);
+    const result = await fetchArticleHtml("https://tayori.invalid/a", fetcher);
     expect(result).toMatchObject({ ok: true });
     expect(result.ok && result.html.endsWith("<p>日本</p>")).toBe(true);
   });
@@ -158,7 +158,7 @@ describe("fetchArticleHtml", () => {
     const { fetcher } = scripted([
       { status: 200, headers: { "content-type": "text/html; charset=x-made-up" }, body: "abc" },
     ]);
-    expect(await fetchArticleHtml("https://example.com/a", fetcher)).toEqual({
+    expect(await fetchArticleHtml("https://tayori.invalid/a", fetcher)).toEqual({
       ok: false,
       reason: "unsupported_charset",
     });

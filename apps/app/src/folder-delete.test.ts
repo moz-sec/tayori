@@ -22,9 +22,9 @@ describe("folder deletion", () => {
           .run(parentId);
         database.sqlite.exec(`
         INSERT INTO folders(id,name,parent_id) VALUES ('child','Child','removed'), ('grandchild','Grandchild','child');
-        INSERT INTO sources(id,title,normalized_url,folder_id) VALUES ('feed','Feed','https://example.com/rss','removed'), ('child-feed','Child feed','https://example.com/child','child');
+        INSERT INTO sources(id,title,normalized_url,folder_id) VALUES ('feed','Feed','https://tayori.invalid/rss','removed'), ('child-feed','Child feed','https://tayori.invalid/child','child');
         INSERT INTO item_keys(id,source_id,key_hash,first_seen_at) VALUES ('article','feed','key',1);
-        INSERT INTO articles(id,title,url,first_seen_at,expires_at,read_at,starred,read_later) VALUES ('article','Article','https://example.com/a',1,2,1,1,1);
+        INSERT INTO articles(id,title,url,first_seen_at,expires_at,read_at,starred,read_later) VALUES ('article','Article','https://tayori.invalid/a',1,2,1,1,1);
       `);
         const response = await api.request(deletionRequest("removed"), {}, {
           DB: database.binding,
@@ -72,7 +72,7 @@ describe("folder deletion", () => {
           .run(parentId, parentId);
         database.sqlite.exec(`
         INSERT INTO folders(id,name,parent_id) VALUES ('child','Child','removed');
-        INSERT INTO sources(id,title,normalized_url,folder_id) VALUES ('feed','Feed','https://example.com/rss','removed');
+        INSERT INTO sources(id,title,normalized_url,folder_id) VALUES ('feed','Feed','https://tayori.invalid/rss','removed');
       `);
         const response = await api.request(deletionRequest("removed"), {}, {
           DB: database.binding,
@@ -104,7 +104,7 @@ describe("folder deletion", () => {
       database.sqlite.exec(`
         INSERT INTO folders(id,name) VALUES ('removed','Removed');
         INSERT INTO folders(id,name,parent_id) VALUES ('child','Child','removed');
-        INSERT INTO sources(id,title,normalized_url,folder_id) VALUES ('feed','Feed','https://example.com/rss','removed');
+        INSERT INTO sources(id,title,normalized_url,folder_id) VALUES ('feed','Feed','https://tayori.invalid/rss','removed');
       `);
       database.state.beforeQuery = (sql) => {
         if (sql.startsWith("DELETE FROM folders")) throw new Error("simulated storage failure");
