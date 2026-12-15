@@ -7,6 +7,9 @@ Please provide all answers in Japanese.
 - Use Agent Browser for interactive browser checks during implementation and debugging. It is installed as a development
   dependency of `@tayori/app`.
 - Continue to use the existing Playwright E2E tests for automated regression checks and CI.
+- When changing the UI, regenerate the Playwright snapshots locally using the Docker instructions in
+  [the development guide](docs/08-development.md#画面の見た目の確認). Review the desktop and mobile images and commit
+  any intended snapshot changes with the UI changes. CI does not compare snapshots.
 
 ## Documentation
 
