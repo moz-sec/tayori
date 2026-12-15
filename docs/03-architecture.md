@@ -106,9 +106,10 @@ Cookie認証の更新APIは同一Origin確認、JSON Content-Type、CSRF対策�
 利用者が記事の要約を依頼すると、app Workerが `article_summaries` の状態を `queued` にして、Queueへ `summarize` を送る。collectorは状態を `running` にしてから、次の順に処理する。
 
 1. 記事のURLからHTMLを取得する。取得の制約はRSS取得と同じく、HTTP(S)の公開URLだけを対象とし、リダイレクトのたびに宛先を検査する。応答は2MBと10秒までとする。
-2. Readability（linkedom）で本文を抽出する。200文字未満の場合は、本文がないものとして扱う。
-3. Workers AIの `@cf/google/gemma-4-26b-a4b-it` で要約する。入力は12,000文字まで、出力は800トークンまでとし、推論（thinking）は無効にする。
-4. 結果を `done` か `failed` で保存する。取得した本文は保存しない。
+2. Readability（linkedom）で本文を抽出する。空白を整理した本文が200文字未満なら、本文がないものとして扱う。
+   抽出した本文をMarkdownに変換し、見出しの階層、箇条書き、コードブロック内の改行とインデントを残す。
+3. Workers AIの `@cf/google/gemma-4-26b-a4b-it` で要約する。Markdownに変換した本文は先頭から12,000文字までを使う。出力は800トークンまでとし、推論（thinking）は無効にする。
+4. 結果を `done` か `failed` で保存する。本文を切り詰めた場合は `source_kind` に `partial` を記録し、画面に「本文の一部から要約」と表示する。取得した本文は保存しない。
 
 app Workerで処理しない理由は、CPU時間にある。評価では、本文抽出のCPU時間がReadabilityで中央値26ms・最大71msとなり、
 Workers Freeの10msに収まらなかった。要約の待ち時間も最大59秒あった（Issue #87）。画面は要約の状態を数秒おきに取得して、完了を確かめる。

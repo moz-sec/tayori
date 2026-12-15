@@ -21,6 +21,46 @@ describe("extractReadability", () => {
     expect(result.chars).toBe(result.text.length);
   });
 
+  it("keeps nested lists and fences longer than backticks inside code", () => {
+    const html = articleJa.replace(
+      "</article>",
+      '<ol start="3"><li>手順<ul><li>補足</li></ul></li></ol><pre>  a\n\n```\n\tb\n</pre></article>',
+    );
+    const result = extractReadability(html, "https://example.com/a");
+    expect(result.text).toContain("3. 手順\n   - 補足");
+    expect(result.text).toContain("````\n  a\n\n```\n\tb\n````");
+  });
+
+  it.each([
+    ['start="x"', "1. A\n2. B\n3. C"],
+    ['reversed start="1.5"', "3. A\n2. B\n1. C"],
+    ['reversed start="8"', "8. A\n7. B\n6. C"],
+  ])("respects ordered list numbering for %s", (attributes, expected) => {
+    const html = articleJa.replace(
+      "</article>",
+      `<ol ${attributes}><li>A</li><li>B</li><li>C</li></ol></article>`,
+    );
+    expect(extractReadability(html, "https://example.com/a").text).toContain(expected);
+  });
+
+  it("continues from an explicit item number independently of nested lists", () => {
+    const html = articleJa.replace(
+      "</article>",
+      '<ol start="3"><li>A</li><li value="10">B<ol reversed><li>X</li><li>Y</li></ol></li><li>C</li></ol></article>',
+    );
+    expect(extractReadability(html, "https://example.com/a").text).toContain(
+      "3. A\n10. B\n    2. X\n    1. Y\n11. C",
+    );
+  });
+
+  it("does not count Markdown syntax toward the minimum article length", () => {
+    const html = `<html><body><article><pre>${"a".repeat(199)}</pre></article></body></html>`;
+    expect(extractReadability(html, "https://example.com/a")).toMatchObject({
+      ok: false,
+      reason: "too_short",
+    });
+  });
+
   it("marks a page without readable text as too_short", () => {
     const result = extractReadability(spa, "https://example.com/app");
     expect(result).toMatchObject({ ok: false, reason: "too_short" });
