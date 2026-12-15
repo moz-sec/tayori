@@ -14,15 +14,10 @@ Please provide all answers in Japanese.
 
 ## Markdown Proofreading
 
-- If you create a new Markdown file or make changes to an existing one, be sure to read
-  `.agents/skills/yomiyasu/SKILL.md` at the end of your work and proofread the modified text according to the yomiyasu
-  skill’s instructions. This is required even if not specifically requested by a user.
-- When proofreading, preserve the meaning, conditions, and degree of obligation, and do not modify code blocks,
-  commands, URLs, or identifiers.
-- If you make changes to the Markdown after proofreading, proofread it again using yomiyasu and complete your work only
-  after verifying that it matches the final draft.
-- In your completion report, include the proofread file and the results of the checks you ran. If you were unable to
-  perform the proofreading or checks, clearly state the reason and do not treat the document as proofread.
+- When creating or editing Japanese Markdown text, use yomiyasu or natural-japanese for proofreading if either skill is
+  available in the user's environment.
+- If the text changes after proofreading, proofread the final version again.
+- In the completion report, state whether proofreading was performed and report its results.
 
 ## Pull Requests and Issues
 

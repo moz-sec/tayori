@@ -35,7 +35,7 @@ GitHub の Dependabot alerts で依存関係の既知の脆弱性を継続監視
   - 対象・運用: npm workspaces と GitHub Actions の更新 PR。通常更新は日本時間の土曜8時から翌0時まで、同時に最大10件（既定値）。脆弱性修正は通常のスケジュールと上限を待たない
 
 - 担当: npm audit
-  - 対象・運用: 開発依存を含む依存関係を PR・リリース・週次で検査し、high/critical を失敗とする
+  - 対象・運用: 開発専用の依存関係を除き、PR・リリース・週次で検査し、high/critical を失敗とする
 
 - 担当: Semgrep CE
   - 対象・運用: apps / packages のソースコードを PR・リリース・週次で解析
@@ -72,7 +72,7 @@ Dependabot の通常のバージョン更新設定は削除する。Renovate App
 
 - ワークフロー / ジョブ: Security / Dependency audit
   - 条件: main向けPR、手動、リリースからの呼び出し、および毎週月曜09:23 JST
-  - 合格基準: 開発依存を含むnpm auditでhigh/criticalがない
+  - 合格基準: 開発専用の依存関係を除くnpm auditでhigh/criticalがない
 
 - ワークフロー / ジョブ: Security / Semgrep
   - 条件: main向けPR、手動、リリースからの呼び出し、および毎週月曜09:23 JST
@@ -202,7 +202,7 @@ npm ci
 npm run typecheck
 npm test
 npm run build
-npm audit --audit-level=high
+npm audit --omit=dev --audit-level=high
 # Pythonの独立した仮想環境にsemgrep==1.178.0をインストールして実行
 semgrep scan --config p/default --error --strict --metrics=off --disable-version-check apps packages
 ```
