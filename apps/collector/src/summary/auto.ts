@@ -7,8 +7,8 @@ import {
 } from "@tayori/shared";
 
 // Leave half the AI budget for manual requests and at least that many Queue slots.
-const AUTO_NEURONS = MAX_AI_NEURONS_PER_DAY / 2;
-const AUTO_QUEUE_OPS =
+export const AUTO_NEURONS = MAX_AI_NEURONS_PER_DAY / 2;
+export const AUTO_QUEUE_OPS =
   MAX_QUEUE_OPERATIONS_PER_DAY -
   Math.ceil((MAX_AI_NEURONS_PER_DAY - AUTO_NEURONS) / SUMMARY_NEURON_RESERVATION) *
     SUMMARY_QUEUE_RESERVATION;
@@ -30,7 +30,8 @@ export async function enqueueAutoSummaries(
        JOIN articles a ON a.id = incoming.value
        WHERE NOT EXISTS (SELECT 1 FROM article_summaries WHERE article_id = a.id)
          AND EXISTS (SELECT 1 FROM sources WHERE id = ? AND generation = ?
-                     AND status = 'active' AND auto_summary = 'all')
+                     AND status = 'active' AND (auto_summary = 'all'
+                       OR (auto_summary = 'recommended' AND (recommendation_mode = 'all' OR a.recommendation = 'selected'))))
          AND NOT EXISTS (SELECT 1 FROM app_state WHERE key = 'ai_paused_until' AND CAST(value AS INTEGER) > ?)
        ORDER BY incoming.key
        LIMIT (SELECT MAX(0, CAST(MIN(

@@ -1,5 +1,6 @@
 import { enqueueAutoSummaries } from "./summary/auto";
-import type { AutoSummaryMode, QueueMessage } from "@tayori/shared";
+import { enqueueRecommendations, processRecommendation, RECOMMEND_BATCH_SIZE } from "./recommend";
+import type { AutoSummaryMode, RecommendationMode, QueueMessage } from "@tayori/shared";
 import { classifyD1QuotaError } from "@tayori/shared/d1-errors";
 import { dispatchFetchJob } from "@tayori/shared/fetch-jobs";
 import { loadCollectionSchedule, nextCollectionAt } from "@tayori/shared/collection-schedule";
@@ -24,6 +25,7 @@ interface SourceRow {
   id: string;
   normalized_url: string;
   auto_summary: AutoSummaryMode;
+  recommendation_mode: RecommendationMode;
   title: string;
   title_is_custom: number;
   interval_minutes: number;
@@ -80,6 +82,8 @@ export default {
       try {
         if (value.type === "tick") {
           await processTick(env, value.scheduledAt, value.cursor);
+        } else if (value.type === "recommend") {
+          await processRecommendation(env, value);
         } else if (value.type === "summarize") {
           await processSummarize(
             env,
@@ -120,6 +124,15 @@ function isQueueMessage(value: unknown): value is QueueMessage {
       (message.type === "fetch" &&
         typeof message.jobId === "string" &&
         message.jobId.length <= 100) ||
+      (message.type === "recommend" &&
+        typeof message.sourceId === "string" &&
+        message.sourceId.length <= 100 &&
+        Number.isSafeInteger(message.generation) &&
+        Number(message.generation) > 0 &&
+        Array.isArray(message.articleIds) &&
+        message.articleIds.length > 0 &&
+        message.articleIds.length <= RECOMMEND_BATCH_SIZE &&
+        message.articleIds.every((id) => typeof id === "string" && id.length <= 100)) ||
       (message.type === "summarize" &&
         typeof message.articleId === "string" &&
         message.articleId.length <= 100 &&
@@ -412,7 +425,24 @@ async function collectArticles(
   try {
     await storeArticles(env.DB, source, articles, now, newIds);
   } finally {
-    if (source.auto_summary === "all" && newIds.length) {
+    if (source.recommendation_mode === "clef" && newIds.length) {
+      try {
+        await enqueueRecommendations(
+          env,
+          source.id,
+          source.generation,
+          newIds,
+          Math.floor(Date.now() / 1000),
+        );
+      } catch {
+        console.error({ event: "recommendation_dispatch", outcome: "failed" });
+      }
+    }
+    if (
+      newIds.length &&
+      (source.auto_summary === "all" ||
+        (source.auto_summary === "recommended" && source.recommendation_mode === "all"))
+    ) {
       try {
         await enqueueAutoSummaries(
           env,

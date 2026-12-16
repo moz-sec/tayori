@@ -17,7 +17,9 @@ export const SUMMARY_NEURON_RESERVATION = 135;
 export const SUMMARY_QUEUED_TIMEOUT_SECONDS = 3_600;
 
 export const SUMMARY_QUEUE_RESERVATION = 4;
-export const RECOMMENDATION_MODES = ["normal", "priority", "selective"] as const;
+export const MAX_INTEREST_LENGTH = 500;
+export const ARTICLE_SCOPES = ["all", "recommended", "unread", "read-later", "starred"] as const;
+export const RECOMMENDATION_MODES = ["all", "clef"] as const;
 export const AUTO_SUMMARY_MODES = ["off", "all", "recommended"] as const;
 export type RecommendationMode = (typeof RECOMMENDATION_MODES)[number];
 export type AutoSummaryMode = (typeof AUTO_SUMMARY_MODES)[number];
@@ -27,6 +29,13 @@ export type FeedFormat = "rss" | "atom" | "unknown";
 export type QueueMessage =
   | { schemaVersion: 1; type: "tick"; scheduledAt: number; cursor?: string }
   | { schemaVersion: 1; type: "fetch"; jobId: string }
+  | {
+      schemaVersion: 1;
+      type: "recommend";
+      sourceId: string;
+      generation: number;
+      articleIds: string[];
+    }
   /** requestedAt is article_summaries.requested_at of the request this message belongs to. */
   | { schemaVersion: 1; type: "summarize"; articleId: string; requestedAt: number };
 

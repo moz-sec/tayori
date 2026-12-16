@@ -1,6 +1,6 @@
-import type { AutoSummaryMode, RecommendationMode } from "@tayori/shared";
+import type { ARTICLE_SCOPES, AutoSummaryMode, RecommendationMode } from "@tayori/shared";
 
-export type Scope = "all" | "unread" | "read-later" | "starred";
+export type Scope = (typeof ARTICLE_SCOPES)[number];
 
 export interface Folder {
   id: string;

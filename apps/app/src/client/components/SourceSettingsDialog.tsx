@@ -190,7 +190,7 @@ export function SourceSettingsDialog({
               </select>
             </label>
             <label className="form-control w-full">
-              <span className="label-text mb-1">おすすめの選び方</span>
+              <span className="label-text mb-1">おすすめへの掲載</span>
               <select
                 className="select select-bordered w-full"
                 name="recommendationMode"
@@ -200,13 +200,14 @@ export function SourceSettingsDialog({
                   setRecommendationMode(event.currentTarget.value as Source["recommendationMode"])
                 }
               >
-                <option value="normal">通常（共通ルールに従う）</option>
-                <option value="priority">優先（全記事を候補にする）</option>
-                <option value="selective">選別（判定を通過した記事のみ）</option>
+                <option value="all">すべて掲載</option>
+                <option value="clef">Clefで選別</option>
               </select>
             </label>
             <p id="recommendation-help" className="text-base-content/70">
-              おすすめ機能は準備中です。今は設定だけ保存できます。
+              {recommendationMode === "clef"
+                ? "「設定」の「関心事項」をもとに新着記事を選別します。未入力の場合は選別しません。選ばれなかった記事も「すべての記事」で読めます。"
+                : "この購読先のすべての記事を「おすすめ」にも表示します。"}
             </p>
             <label className="form-control w-full">
               <span className="label-text mb-1">自動要約</span>
@@ -221,13 +222,11 @@ export function SourceSettingsDialog({
               >
                 <option value="off">オフ</option>
                 <option value="all">新着記事すべて</option>
-                <option value="recommended">おすすめに選ばれた新着記事のみ</option>
+                <option value="recommended">おすすめに掲載された記事のみ</option>
               </select>
             </label>
             <p id="auto-summary-help" className="text-base-content/70">
-              {autoSummary === "recommended"
-                ? "おすすめ機能の提供開始までは自動で要約しません。"
-                : "有効にすると、保存後に初めて収集した記事を1日の上限まで要約します。"}
+              有効にすると、保存後に初めて収集した記事を1日の上限まで要約します。
             </p>
             <button className="btn btn-primary" type="submit">
               {pending ? "処理中…" : "保存"}

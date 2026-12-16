@@ -9,6 +9,10 @@
   - 入力・役割: 本人確認と固定保持日数
   - 成功: 200
 
+- Method / Path: GET /settings/interests、PUT /settings/interests
+  - 入力・役割: 全購読先に共通の関心事項を取得・保存する。PUTでは `interests` に500文字以内の自由文を指定する。空欄で選別を停止する。
+  - 成功: 200
+
 - Method / Path: GET /folders
   - 入力・役割: 階層と並び順
   - 成功: 200
@@ -90,8 +94,8 @@
   - 入力・役割: 共通収集設定を保存し、購読先の次回予定を再計算
   - 成功: 200
 
-`scope` には `all`、`unread`、`read-later`、`starred` を指定します。フォルダを指定すると、その子孫にある購読先の記事も対象になります。`cursor` の順序キーは検証し、SQL
-に直接連結しません。
+`scope` には `all`、`recommended`（購読中のおすすめ記事）、`unread`、`read-later`、`starred` を指定します。
+フォルダを指定すると、その子孫にある購読先の記事も対象になります。`cursor` の順序キーは検証し、SQLに直接連結しません。
 
 `GET /status` の収集状態には次の値も含まれる。日時は ISO 8601 形式である。
 
@@ -175,9 +179,9 @@
 
 ## 購読先の更新
 
-`PATCH /sources/:id` は表示名、所属フォルダ、RSS / Atom URL、おすすめの選び方、自動要約の対象を更新する。
-`recommendationMode` は `normal`（初期値）、`priority`、`selective` から、`autoSummary` は `off`（初期値）、`all`、`recommended` から選ぶ。
-省略した設定は変わらない。おすすめ機能の提供開始までは、`autoSummary` が `all` の場合だけ新着記事を自動で要約する。
+`PATCH /sources/:id` は表示名、所属フォルダ、RSS / Atom URL、おすすめへの掲載、自動要約の対象を更新する。
+`recommendationMode` は `all`（すべて掲載、初期値）、`clef`（Clefで選別） から、`autoSummary` は `off`（初期値）、`all`、`recommended` から選ぶ。
+省略した設定は変わらない。`recommended` はおすすめに掲載された新着記事だけを要約する。
 
 URLは登録時と同じHTTP/HTTPS・公開先URLの検証と正規化を行い、別の購読先と正規化後のURLが重複する場合は
 `409 SOURCE_ALREADY_EXISTS` を返して変更しない。

@@ -1,4 +1,9 @@
-import { AUTO_SUMMARY_MODES, RECOMMENDATION_MODES } from "@tayori/shared";
+import {
+  MAX_INTEREST_LENGTH,
+  ARTICLE_SCOPES,
+  AUTO_SUMMARY_MODES,
+  RECOMMENDATION_MODES,
+} from "@tayori/shared";
 import { z, type OpenAPIHono } from "@hono/zod-openapi";
 
 type OpenAPIRegistry = OpenAPIHono["openAPIRegistry"];
@@ -140,7 +145,17 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
     });
   };
 
+  const interestsSchema = z.object({ interests: z.string().max(MAX_INTEREST_LENGTH) });
   for (const method of ["get", "put"] as const) {
+    addOperation({
+      method,
+      path: "/settings/interests",
+      summary:
+        method === "get" ? "全購読先に共通の関心事項を取得" : "全購読先に共通の関心事項を保存",
+      description: "空欄にするとClefによる選別を停止します。",
+      ...(method === "put" ? { request: { body: interestsSchema } } : {}),
+      responses: { 200: jsonResponse(dataResponse(interestsSchema), "保存済みの関心事項です。") },
+    });
     addOperation({
       method,
       path: "/settings/collection-schedule",
@@ -329,7 +344,7 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
         recommendationMode: z
           .enum(RECOMMENDATION_MODES)
           .optional()
-          .describe("おすすめ機能の提供開始までは設定の保存のみ。"),
+          .describe("all はすべて掲載し、clef は選別した記事だけをおすすめに掲載します。"),
         autoSummary: z
           .enum(AUTO_SUMMARY_MODES)
           .optional()
@@ -398,7 +413,7 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
     description: "記事一覧の上限は50件です。cursorを使って続きを取得できます。",
     request: {
       query: z.object({
-        scope: z.enum(["all", "unread", "read-later", "starred"]).optional(),
+        scope: z.enum(ARTICLE_SCOPES).optional(),
         folderId: z.string().optional(),
         sourceId: z.string().optional(),
         cursor: z.string().optional(),

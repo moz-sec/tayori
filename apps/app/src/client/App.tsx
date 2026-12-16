@@ -19,10 +19,11 @@ import {
   navigationHref,
   navigationKey,
   readNavigation,
+  scopeLabels,
   validateNavigation,
   type NavigationView,
 } from "./lib/navigation";
-import type { Article, Folder, FolderDialog, ImportOutline, Page, Scope, Source } from "./types";
+import type { Article, Folder, FolderDialog, ImportOutline, Page, Source } from "./types";
 
 /** Owns application state and API actions, then composes the main interface. */
 export function App() {
@@ -570,7 +571,7 @@ export function App() {
     ? sources.find((item) => item.id === sourceId)?.title
     : folderId
       ? folders.find((item) => item.id === folderId)?.name
-      : scopeLabel(scope);
+      : scopeLabels[scope];
 
   return (
     <div
@@ -822,11 +823,4 @@ export function App() {
       )}
     </div>
   );
-}
-
-/** Returns the heading label for the selected article scope. */
-function scopeLabel(scope: Scope): string {
-  return { all: "すべての記事", unread: "未読", "read-later": "あとで読む", starred: "お気に入り" }[
-    scope
-  ];
 }

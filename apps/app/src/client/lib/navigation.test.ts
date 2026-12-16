@@ -10,7 +10,7 @@ import {
 
 describe("reader URL navigation", () => {
   it("restores each supported scope and round-trips folder/feed identifiers", () => {
-    for (const scope of ["all", "unread", "read-later", "starred"] as const) {
+    for (const scope of ["all", "recommended", "unread", "read-later", "starred"] as const) {
       const view = { ...ALL_ARTICLES, scope };
       expect(readNavigation(navigationHref(view))).toEqual(view);
     }

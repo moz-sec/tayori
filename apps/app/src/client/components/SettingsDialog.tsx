@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { LuClock3, LuRss, LuX } from "react-icons/lu";
+import { InterestSettings } from "./InterestSettings";
+import { LuSparkles, LuClock3, LuRss, LuX } from "react-icons/lu";
 import { CollectionSettings } from "./CollectionSettingsDialog";
 import { SourceCreateForm } from "./SourceCreateForm";
 import { flattenFolders } from "../lib/folder-tree";
@@ -45,12 +46,19 @@ export function SettingsDialog({
   const [parsingImport, setParsingImport] = useState(false);
   const [importError, setImportError] = useState("");
   const [schedulePending, setSchedulePending] = useState(false);
+  const [interestPending, setInterestPending] = useState(false);
   const [sourcePending, setSourcePending] = useState(false);
   const [restorePending, setRestorePending] = useState<string | null>(null);
   const restorePendingRef = useRef(false);
   const [restoreError, setRestoreError] = useState("");
   const [restoreMessage, setRestoreMessage] = useState("");
-  const blocked = busy || parsingImport || schedulePending || sourcePending || !!restorePending;
+  const blocked =
+    busy ||
+    interestPending ||
+    parsingImport ||
+    schedulePending ||
+    sourcePending ||
+    !!restorePending;
   const archivedSources = sources.filter((source) => source.status === "archived");
   const restoreSource = async (source: Source) => {
     if (restorePendingRef.current) return;
@@ -140,6 +148,15 @@ export function SettingsDialog({
                 <LuClock3 aria-hidden="true" />
                 収集設定
               </button>
+              <button
+                type="button"
+                onClick={() =>
+                  document.getElementById("interests-title")?.scrollIntoView({ block: "start" })
+                }
+              >
+                <LuSparkles aria-hidden="true" />
+                おすすめ
+              </button>
             </nav>
           </div>
         )}
@@ -163,9 +180,10 @@ export function SettingsDialog({
             <>
               <header className="tayori-settings-header">
                 <h1>RSS設定</h1>
-                <p>記事の収集を管理します。</p>
+                <p>記事の収集とおすすめを管理します。</p>
               </header>
               <CollectionSettings onPendingChange={setSchedulePending} />
+              <InterestSettings onPendingChange={setInterestPending} />
               <section
                 className="mt-6 border-t border-base-300 pt-4"
                 aria-labelledby="archived-sources-title"

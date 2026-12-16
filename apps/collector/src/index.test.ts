@@ -125,7 +125,7 @@ describe("automatic summaries", () => {
   it("only queues first insertions during all mode, preserving article state across edits", async () => {
     source("auto");
     await collect(1, "off");
-    await collect(2, "recommended");
+    await collect(2, "off");
     expect(env.JOBS.sendBatch).not.toHaveBeenCalled();
     await collect(3, "all");
     const row = database.sqlite
@@ -149,6 +149,125 @@ describe("automatic summaries", () => {
     expect(
       database.sqlite.prepare("SELECT read_at, expires_at FROM articles WHERE id = ?").get(row.id),
     ).toMatchObject({ read_at: 123, expires_at: row.expires_at });
+  });
+
+  function enableClef() {
+    source("clef");
+    database.sqlite.exec(`
+      UPDATE sources SET recommendation_mode='clef';
+      INSERT INTO app_state(key,value) VALUES ('interests','クラウドの新機能');
+    `);
+  }
+
+  function dispatched() {
+    return vi
+      .mocked(env.JOBS.sendBatch)
+      .mock.calls.flatMap(([batch]) => Array.from(batch, (message) => message.body));
+  }
+
+  it("summarizes all new articles for recommended-only when the source includes everything", async () => {
+    source("all");
+    await collect(2, "recommended");
+    expect(dispatched().map((m) => m.type)).toEqual(["summarize", "summarize"]);
+    expect(env.AI.run).not.toHaveBeenCalled();
+  });
+
+  it("classifies new articles once using shared interests and only summarizes confirmed matches", async () => {
+    enableClef();
+    await collect(3, "recommended");
+    const [job] = dispatched();
+    expect(job.type).toBe("recommend");
+    expect(database.sqlite.prepare("SELECT * FROM article_summaries").all()).toHaveLength(0);
+    const run = vi.fn(async () => ({
+      answers: {
+        item0: { type: "noul", noul: 0.7 },
+        item1: { type: "noul", noul: 0.3 },
+        item2: null,
+      },
+      usage: { input_tokens: 100 },
+    }));
+    env.AI = { ...env.AI, run } as unknown as Ai;
+    now -= HOUR;
+    await deliver(job);
+    await deliver(job, 2);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith(
+      "@cf/cloudflare/clef",
+      expect.objectContaining({
+        model: "clef",
+        state: expect.objectContaining({ interests: "クラウドの新機能" }),
+        questions: expect.objectContaining({ item0: expect.objectContaining({ type: "noul" }) }),
+      }),
+    );
+    const rows = database.sqlite
+      .prepare(
+        "SELECT a.recommendation, a.read_at, a.expires_at, sm.status FROM articles a LEFT JOIN article_summaries sm ON a.id=sm.article_id ORDER BY recommendation",
+      )
+      .all();
+    expect(rows.map((r) => [r.recommendation, r.status])).toEqual([
+      ["failed", null],
+      ["rejected", null],
+      ["selected", "queued"],
+    ]);
+    expect(rows.every((r) => r.read_at === null && r.expires_at === now / 1000 + 7 * 86400)).toBe(
+      true,
+    );
+    expect(dispatched().map((m) => m.type)).toEqual(["recommend", "summarize"]);
+    expect(
+      database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n,
+    ).toBeCloseTo(137.1818);
+  });
+
+  it("discards a result when shared interests change during selection", async () => {
+    enableClef();
+    await collect(1, "recommended");
+    const run = vi.fn(async () => {
+      database.sqlite.exec("UPDATE app_state SET value='別の分野' WHERE key='interests'");
+      return { answers: { item0: { type: "noul", noul: 1 } }, usage: { input_tokens: 100 } };
+    });
+    env.AI = { ...env.AI, run } as unknown as Ai;
+    await deliver(dispatched()[0]);
+    expect(
+      database.sqlite.prepare("SELECT recommendation FROM articles").get()?.recommendation,
+    ).toBe("failed");
+    expect(dispatched().map((m) => m.type)).toEqual(["recommend"]);
+  });
+
+  it("keeps articles and skips recommended-only summaries on Clef errors", async () => {
+    enableClef();
+    await collect(2, "recommended");
+    await deliver(dispatched()[0]);
+    expect(
+      database.sqlite
+        .prepare("SELECT count(*) AS n FROM articles WHERE recommendation='failed'")
+        .get()?.n,
+    ).toBe(2);
+    expect(dispatched().map((m) => m.type)).toEqual(["recommend"]);
+  });
+
+  it("skips Clef without interests, after a source edit or at the automatic limit", async () => {
+    enableClef();
+    database.sqlite.exec("UPDATE app_state SET value='' WHERE key='interests'");
+    await collect(1, "recommended");
+    expect(dispatched()).toHaveLength(0);
+    database.sqlite.exec("UPDATE app_state SET value='関心' WHERE key='interests'");
+    await collect(2, "recommended");
+    const [stale] = dispatched();
+    await collect(3, "recommended");
+    await deliver(stale);
+    database.sqlite.exec("UPDATE daily_usage SET reserved_ai_neurons=4000");
+    await deliver(dispatched()[1]);
+    expect(env.AI.run).not.toHaveBeenCalled();
+    expect(database.sqlite.prepare("SELECT count(*) AS n FROM articles").get()?.n).toBe(3);
+    expect(database.sqlite.prepare("SELECT * FROM article_summaries").all()).toHaveLength(0);
+  });
+
+  it("queues bounded decisions for a full feed independently of automatic summaries", async () => {
+    enableClef();
+    await collect(200, "all");
+    expect(dispatched().filter((m) => m.type === "recommend")).toHaveLength(25);
+    expect(dispatched().filter((m) => m.type === "summarize")).toHaveLength(29);
+    expect(database.state.maximumQueries).toBeLessThanOrEqual(50);
   });
 
   it("bounds a full feed and leaves manual capacity without blocking later collection", async () => {

@@ -55,9 +55,10 @@ Queues公式制限ページは保持期間を除きFree/Paid共通とし、consu
 
 ## 3. Queue設計
 
-- 1つのQueueを使い、`type: tick | fetch | summarize` と `schemaVersion: 1` で処理を分岐。
+- 1つのQueueを使い、`type: tick | fetch | recommend | summarize` と `schemaVersion: 1` で処理を分岐。
 - `tick`: 毎時投入。期限切れジョブ回収、取得期限の購読先を1ページ最大10件ずつ選定、期限切れ記事の小分け整理。必要に応じて継続用tickを送信する。
 - `fetch`: `jobId, sourceId, generation` を持つ。1メッセージ1購読先。
+- `recommend`: 購読先のIDと設定の版、最大8件の新着記事のIDを持つ。Clefで掲載対象を選ぶ。
 - `summarize`: `articleId` を持つ。1メッセージ1記事。記事のAI要約を生成する（7章）。
 - 初期consumer batch sizeは1、concurrencyは1。アプリの取得タイムアウト20秒、全処理目標60秒以内。少数規模では並列度より整合性を優先。
 - 技術障害のQueue再試行は最大1回を設計案とする。429/5xxなど既知の取得失敗はD1に次回予定を記録してackする。
@@ -101,7 +102,15 @@ route・workers.dev・preview経由の収集起動を作らない。
 
 Cookie認証の更新APIは同一Origin確認、JSON Content-Type、CSRF対策を実施。APIレスポンスはprivate/no-store。秘密鍵・APIトークンをブラウザへ渡さない。
 
-## 7. 記事のAI要約
+## 7. おすすめと記事のAI要約
+
+「Clefで選別」を選んだ購読先に新着記事があり、関心事項を設定していれば、collectorが選別を依頼する。
+[Clef](https://developers.cloudflare.com/workers-ai/models/clef/) に送るのは、共通の関心事項、記事ごとの識別番号、タイトルの先頭200文字とフィードの説明の先頭500文字まで。
+記事ごとに関心事項に合う確率を求め、暫定的に0.7以上を掲載する。関心事項や購読設定が判定中に変わった場合は結果を使わない。
+選別に失敗した記事も通常の一覧に残す。
+
+[Workers AIの料金表](https://developers.cloudflare.com/workers-ai/platform/pricing/) に基づき、選別1回につき最大入力長65,536トークン分の1,430 Neuronsを予約する。
+使用量が分かれば、入力100万トークンあたり21,818 Neuronsで精算する。使用量が不明な場合は予約分を残す。
 
 利用者が記事の要約を依頼すると、app Workerが `article_summaries` の状態を `queued` にして、Queueへ `summarize` を送る。自動要約では、collectorが新たに登録した記事のうち、まだ要約を依頼していない記事だけを対象にする。
 collectorは要約の依頼と利用枠の予約を同じトランザクションで記録し、予約できた記事の分だけQueueへ送る。
@@ -117,8 +126,8 @@ collectorは要約の依頼と利用枠の予約を同じトランザクショ�
 app Workerで処理しない理由は、CPU時間にある。評価では、本文抽出のCPU時間がReadabilityで中央値26ms・最大71msとなり、
 Workers Freeの10msに収まらなかった。要約の待ち時間も最大59秒あった（Issue #87）。画面は要約の状態を数秒おきに取得して、完了を確かめる。
 
-Workers AIの消費は `daily_usage.reserved_ai_neurons` で管理し、1日8,000 Neuronsまでとする。依頼時に1件あたりの最悪値135 Neuronsを予約し、完了時に実際の消費量で精算する。
-手動要約の枠を残すため、自動要約は、手動・一括分を含む当日（UTC）の消費量と予約量の合計が今回の予約で4,000 Neuronsを超えない範囲で受け付ける。
+Workers AIの消費は `daily_usage.reserved_ai_neurons` で管理し、1日8,000 Neuronsまでとする。要約の依頼時に1件あたりの最悪値135 Neuronsを予約し、完了時に実際の消費量で精算する。
+手動要約の枠を残すため、選別と自動要約は手動・一括分を含む当日（UTC）の消費量と予約量の合計が今回の予約で4,000 Neuronsを超えない範囲で受け付ける。
 Queueの操作枠も手動要約30件分を残す。上限を超えて見送った記事は翌日に繰り越さない。
 
 上限エラー（3036）を受けたら、次の00:00 UTCまで新しい依頼を断る。tickは、リースが切れた `running` と、1時間以上処理されない `queued` を `failed / TIMEOUT` にする。

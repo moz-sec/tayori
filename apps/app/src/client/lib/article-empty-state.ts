@@ -19,6 +19,12 @@ export function articleEmptyState({
   folders: Folder[];
   sources: Source[];
 }): ArticleEmptyState {
+  if (scope === "recommended")
+    return {
+      title: "おすすめの記事はまだありません",
+      description:
+        "購読先ごとに「おすすめへの掲載」を設定できます。選ばれなかった記事も「すべての記事」で読めます。",
+    };
   if (scope === "read-later")
     return {
       title: "あとで読む記事はありません",

@@ -15,6 +15,32 @@ test.beforeEach(async ({ request, page }) => {
   await page.getByRole("button", { name: "子フォルダを展開", exact: true }).click();
 });
 
+test("共通の関心事項を保存し、おすすめと全記事を切り替える", async ({ page }) => {
+  const settings = page.getByRole("button", { name: "設定", exact: true });
+  await settings.click();
+  const dialog = page.getByRole("dialog", { name: "設定", exact: true });
+  await dialog.getByRole("textbox", { name: "関心事項", exact: true }).fill("クラウドの新機能");
+  await dialog.getByRole("button", { name: "関心事項を保存" }).click();
+  await expect(dialog.getByText("関心事項を保存しました。")).toBeVisible();
+  await dialog.getByRole("button", { name: "閉じる" }).click();
+  await settings.click();
+  await expect(dialog.getByRole("textbox", { name: "関心事項", exact: true })).toHaveValue(
+    "クラウドの新機能",
+  );
+  await dialog.getByRole("button", { name: "閉じる" }).click();
+  await page.getByRole("link", { name: "おすすめ", exact: true }).click();
+  await expect(page).toHaveURL(/scope=recommended/);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "おすすめ", exact: true })).toBeVisible();
+  await expect(page.locator("article")).toHaveCount(50);
+  await page.getByRole("button", { name: "テスト購読の購読設定" }).click();
+  await page.getByLabel("おすすめへの掲載").selectOption("clef");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByText("おすすめの記事はまだありません")).toBeVisible();
+  await page.getByRole("link", { name: "すべての記事", exact: true }).click();
+  await expect(page.locator("article")).toHaveCount(50);
+});
+
 test("サイドバーの開閉ボタンはそれぞれの表示状態にだけ現れる", async ({ page }) => {
   const open = page.getByRole("button", { name: "サイドバーを開く", exact: true });
   const close = page.getByRole("button", { name: "サイドバーを閉じる", exact: true });
@@ -105,7 +131,7 @@ test("購読の登録・編集・移動・確認付き解除と既存記事の�
   await dialog
     .getByLabel("RSS / Atom URL", { exact: true })
     .fill("https://tayori.invalid/changed.xml");
-  await dialog.getByLabel("おすすめの選び方").selectOption("priority");
+  await dialog.getByLabel("おすすめへの掲載").selectOption("clef");
   await dialog.getByLabel("自動要約").selectOption("all");
   await dialog.getByRole("combobox", { name: "所属フォルダ", exact: true }).selectOption("other");
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
@@ -115,7 +141,7 @@ test("購読の登録・編集・移動・確認付き解除と既存記事の�
   await expect(settings).toBeVisible();
   await settings.click();
   const edited = page.getByRole("dialog", { name: "編集済み購読", exact: true });
-  await expect(edited.getByLabel("おすすめの選び方")).toHaveValue("priority");
+  await expect(edited.getByLabel("おすすめへの掲載")).toHaveValue("clef");
   await expect(edited.getByLabel("自動要約")).toHaveValue("all");
   await expect(edited.getByRole("combobox", { name: "所属フォルダ", exact: true })).toHaveValue(
     "other",

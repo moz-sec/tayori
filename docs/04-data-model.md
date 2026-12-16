@@ -73,7 +73,8 @@ IDはUUID等の不透明文字列、日時はUTCのUnix時刻（秒）に統一�
 
 - テーブル: articles
   - 主な列・制約: id=item_keys.id, title, url, summary_text, published_at nullable, content_hash, read_at nullable, starred,
-    read_later, first_seen_at, expires_at, updated_at, version
+    read_later, first_seen_at, expires_at, updated_at, version, recommendation
+  - `recommendation` は未判定なら `NULL`、判定中は `processing`、掲載は `selected`、選外は `rejected`、失敗は `failed` とする。
 
 - テーブル: fetch_jobs
   - 主な列・制約: id, source_id, generation, status(pending/sent/running/done/failed), lease_until, attempts, created_at,
@@ -88,7 +89,7 @@ IDはUUID等の不透明文字列、日時はUTCのUnix時刻（秒）に統一�
   - 記事のAI要約。記事を削除するとトリガーで一緒に削除する。生成時の `content_hash`・`model`・`prompt_version` を保持し、現在の値と異なれば古い要約として扱う
 
 - テーブル: app_state
-  - 主な列・制約: key PK, value。収集停止、整理カーソル、最終tick等の少数の状態
+  - 主な列・制約: key PK, value。収集停止、整理カーソル、最終tick等の少数の状態。全購読先に共通の関心事項は `interests` に保存する。
 
 初期スキーマとして [`migrations/0001_initial.sql`](../migrations/0001_initial.sql) を用意した。API の実装に合わせて制約や列を見直し、
 テストデータを使ってマイグレーションを検証する。

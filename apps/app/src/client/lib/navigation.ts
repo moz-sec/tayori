@@ -1,3 +1,4 @@
+import { ARTICLE_SCOPES } from "@tayori/shared";
 import type { Folder, Scope, Source } from "../types";
 
 export interface NavigationView {
@@ -6,7 +7,14 @@ export interface NavigationView {
   sourceId: string | null;
 }
 export const ALL_ARTICLES: NavigationView = { scope: "all", folderId: null, sourceId: null };
-const scopes = new Set<Scope>(["all", "unread", "read-later", "starred"]);
+const scopes = new Set<Scope>(ARTICLE_SCOPES);
+export const scopeLabels: Record<Scope, string> = {
+  all: "すべての記事",
+  recommended: "おすすめ",
+  unread: "未読",
+  "read-later": "あとで読む",
+  starred: "お気に入り",
+};
 const readId = (value: string | null) =>
   value && /^[a-zA-Z0-9:_-]{1,100}$/.test(value) ? value : null;
 

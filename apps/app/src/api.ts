@@ -1,6 +1,8 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { swaggerUI } from "@hono/swagger-ui";
 import {
+  MAX_INTEREST_LENGTH,
+  ARTICLE_SCOPES,
   AUTO_SUMMARY_MODES,
   RECOMMENDATION_MODES,
   SUMMARY_QUEUE_RESERVATION,
@@ -149,6 +151,26 @@ api.get("/me", (c) =>
 );
 
 api.route("/settings", collectionSettingsApi);
+
+api.get("/settings/interests", async (c) => {
+  const interests = await c.env.DB.prepare(
+    "SELECT value FROM app_state WHERE key = 'interests'",
+  ).first<string>("value");
+  return c.json({ data: { interests: interests ?? "" } });
+});
+
+api.put("/settings/interests", async (c) => {
+  const body = await readJson(c.req.raw);
+  if (typeof body.interests !== "string" || body.interests.length > MAX_INTEREST_LENGTH)
+    throw new ApiError(400, "INVALID_INTERESTS");
+  const interests = body.interests.trim();
+  await c.env.DB.prepare(
+    "INSERT INTO app_state(key,value) VALUES ('interests',?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+  )
+    .bind(interests)
+    .run();
+  return c.json({ data: { interests } });
+});
 
 api.get("/folders", async (c) => {
   const now = unixNow();
@@ -515,8 +537,7 @@ api.get("/subscriptions.opml", async (c) => {
 
 api.get("/articles", async (c) => {
   const scope = c.req.query("scope") ?? "all";
-  if (!["all", "unread", "read-later", "starred"].includes(scope))
-    throw new ApiError(400, "INVALID_SCOPE");
+  if (!ARTICLE_SCOPES.some((item) => item === scope)) throw new ApiError(400, "INVALID_SCOPE");
   const sourceId = optionalId(c.req.query("sourceId"));
   const folderId = optionalId(c.req.query("folderId"));
   const limit =
@@ -524,6 +545,10 @@ api.get("/articles", async (c) => {
   const cursor = c.req.query("cursor") ? decodeCursor(c.req.query("cursor")!) : null;
   const where = ["(a.expires_at > ? OR a.starred = 1 OR a.read_later = 1)"];
   const values: Array<string | number | null> = [unixNow()];
+  if (scope === "recommended")
+    where.push(
+      "s.status = 'active' AND (s.recommendation_mode = 'all' OR a.recommendation = 'selected')",
+    );
   if (scope === "unread") where.push("a.read_at IS NULL");
   if (scope === "read-later") where.push("a.read_later = 1");
   if (scope === "starred") where.push("a.starred = 1");
