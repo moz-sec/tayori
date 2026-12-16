@@ -30,3 +30,26 @@ test("小さい画面の記事一覧", async ({ page }) => {
   await expect(page.getByRole("button", { name: "サイドバーを開く" })).toBeVisible();
   await expect(page).toHaveScreenshot("reader-mobile.png");
 });
+
+for (const [device, width, height] of [
+  ["desktop", 1440, 1000],
+  ["mobile", 375, 800],
+] as const) {
+  test(`公開記事と生成済み要約 ${device}`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height });
+    const headers = { Origin: "http://127.0.0.1:4173" };
+    expect((await request.post("/__e2e/reset?summary", { headers })).ok()).toBeTruthy();
+    expect(
+      (
+        await request.patch("/api/v1/sources/seed-source", {
+          headers,
+          data: { isPublic: true, expectedGeneration: 1 },
+        })
+      ).ok(),
+    ).toBeTruthy();
+    await page.goto("/public");
+    await expect(page.locator("article")).toHaveCount(30);
+    await page.getByText("AI要約", { exact: true }).click();
+    await expect(page).toHaveScreenshot(`public-${device}.png`);
+  });
+}

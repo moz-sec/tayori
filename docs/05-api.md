@@ -1,6 +1,22 @@
 # API設計
 
-実装済みAPIの一覧。ベースパス `/api/v1`、UIと同一オリジン。全APIはAccess JWT認証必須（ローカルホスト開発を除く）。時刻JSONはISO 8601 UTC。記事一覧上限50件、既読更新50記事、
+## 公開API
+
+`tayori.moz-sec.com` で認証なしのGETを受け付ける。応答にはエラーを含めて `Cache-Control: no-store` を付ける。
+変更要求には405、入力不正には400、アクセス集中時には429、検索失敗時には503を返す。
+
+- `/api/public/navigation` は公開中の購読先（ID、表示名、所属フォルダID）と、その祖先のフォルダ（ID、名前、親ID）を返す。
+- `/api/public/articles` は記事の配列 `data` と次ページ用の `nextCursor` を返す。末尾では `null` を返す。
+  `scope` は `all`（既定）か `recommended`。任意で `sourceId`、子孫を含む `folderId`、`cursor`、`limit`（既定30、1〜50）を指定する。
+  公開日時が新しい順に並べ、日時がない場合は初回取得日時を使う。非公開の購読先や存在しないIDを指定した場合、結果は空になる。
+- `/api/public/articles/:id` は1件を `data` に入れて返す。非公開、期限切れ、存在しない記事はすべて404とする。
+
+一覧と詳細の項目は `id`、`sourceTitle`、`title`、`url`、`publishedAt`、`clefScore`、`summary` に限る。
+要約は生成が完了し、記事のハッシュが一致した場合だけ返す。HTTPやHTTPSのリンクを含む要約は除く。RSSの説明や本文、フィードURLは返さない。
+
+## 本人用API
+
+ベースパス `/api/v1`、UIと同一オリジン。本人用APIはAccess JWT認証必須（ローカルホスト開発を除く）。時刻JSONはISO 8601 UTC。記事一覧上限50件、既読更新50記事、
 購読インポート5件/リクエスト。
 
 ## エンドポイント
@@ -43,7 +59,7 @@
   - 成功: 201（初回取得は非同期）
 
 - Method / Path: PATCH /sources/:id
-  - 入力・役割: url, folderId, title, recommendationMode, autoSummary, expectedGeneration（url指定時は必須）
+  - 入力・役割: url, folderId, title, recommendationMode, autoSummary, isPublic, expectedGeneration（url指定時は必須）
   - 成功: 200
 
 - Method / Path: DELETE /sources/:id
@@ -183,10 +199,11 @@
 
 ## 購読先の更新
 
-`PATCH /sources/:id` は表示名、所属フォルダ、RSS / Atom URL、おすすめへの掲載、自動要約の対象を更新する。
+`PATCH /sources/:id` は表示名、所属フォルダ、RSS / Atom URL、おすすめへの掲載、自動要約の対象、公開設定を更新する。
+`isPublic` は真偽値で、購読先の一覧と更新結果に含める。URL変更と同時に公開する場合や、クエリなどを含むURLを公開する場合は `400 INVALID_PUBLIC_FEED` を返す。
 `recommendationMode` は `all`（すべて掲載、初期値）か `clef`（Clefで選別）、`autoSummary` は `off`（初期値）か `recommended` を指定する。
 `recommended` は `clef` の場合だけ指定でき、Clefが選んだ新着記事だけを自動で要約する。
-掲載方法を `all` に変更すると自動要約は `off` に戻る。それ以外の省略した設定は変わらない。
+掲載方法を `all` に変更すると自動要約は `off` に戻る。URLが変わると公開設定は非公開に戻る。それ以外の省略した設定は変わらない。
 
 URLは登録時と同じHTTP/HTTPS・公開先URLの検証と正規化を行い、別の購読先と正規化後のURLが重複する場合は
 `409 SOURCE_ALREADY_EXISTS` を返して変更しない。

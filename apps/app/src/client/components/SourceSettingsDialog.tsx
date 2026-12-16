@@ -52,6 +52,7 @@ export function SourceSettingsDialog({
   const [url, setUrl] = useState(source.url);
   const [folderId, setFolderId] = useState(source.folderId ?? "");
   const [recommendationMode, setRecommendationMode] = useState(source.recommendationMode);
+  const [isPublic, setIsPublic] = useState(source.isPublic);
   const [autoSummary, setAutoSummary] = useState(source.autoSummary);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [archiveAccepted, setArchiveAccepted] = useState(false);
@@ -77,6 +78,7 @@ export function SourceSettingsDialog({
               body: JSON.stringify({
                 recommendationMode,
                 autoSummary,
+                isPublic: url.trim() === source.url && isPublic,
                 expectedGeneration: source.generation,
                 ...(title.trim() !== source.title ? { title: title.trim() } : {}),
                 ...(url.trim() !== source.url ? { url: url.trim() } : {}),
@@ -225,6 +227,22 @@ export function SourceSettingsDialog({
                 <span>Clefが選んだ新着記事を自動要約する</span>
               </label>
             )}
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                name="isPublic"
+                className="checkbox checkbox-sm mt-0.5"
+                disabled={url.trim() !== source.url}
+                checked={url.trim() === source.url && isPublic}
+                onChange={(event) => setIsPublic(event.currentTarget.checked)}
+              />
+              この購読先を公開する
+            </label>
+            <p className="text-sm text-base-content/70">
+              {url.trim() !== source.url
+                ? "URLを変更すると非公開に戻ります。"
+                : "表示名、親を含むフォルダ名、記事のタイトルとリンク、AI要約、Clefスコアを誰でも閲覧できます。配信元の利用条件を確認し、認証や秘密のURLが必要な購読先は公開しないでください。"}
+            </p>
             <button className="btn btn-primary" type="submit">
               {pending ? "処理中…" : "保存"}
             </button>

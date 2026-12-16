@@ -26,6 +26,7 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
   const SourceSchema = z.object({
     id: z.string(),
     recommendationMode: z.enum(RECOMMENDATION_MODES),
+    isPublic: z.boolean(),
     autoSummary: z.enum(AUTO_SUMMARY_MODES),
     generation: z.number().int().min(1),
     folderId: z.string().nullable(),
@@ -348,6 +349,7 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
       params: idParams,
       body: z.object({
         url: z.string().url().max(2048).optional(),
+        isPublic: z.boolean().optional(),
         recommendationMode: z
           .enum(RECOMMENDATION_MODES)
           .optional()

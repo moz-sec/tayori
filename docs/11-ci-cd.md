@@ -10,10 +10,25 @@
 を使う。Preview collectorは `tayori-preview-db` と `tayori-preview-jobs` に接続する。Preview appのAccess認証値はCloudflareのPreviews Base
 secretsに登録する。mainの連続pushは同じconcurrencyグループで直列化し、古い実行をキャンセルして最新の状態を反映する。
 
+## 公開画面への移行
+
+1. 本番の `TAYORI_PUBLIC_READY` を未設定にしたまま、`tayori-app` の[Access設定](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)を確認する。
+   所有者のメールだけを許可し、既存の保護を維持したまま `app.tayori.moz-sec.com` を保護する。AccessのAudienceと本番の `ACCESS_AUD` を合わせる。
+2. 最初のタグで本人用の新しいホストを追加する。旧ホストも引き続き本人用とする。所有者のログインと操作、未認証時と別アカウントでの拒否を確認する。
+   `main.tayori.moz-sec.com`、個別のPreview URL、ワイルドカードの範囲、workers.devの無効化も確認する。
+3. 確認後にproduction環境変数 `TAYORI_PUBLIC_READY` を `true` にして次のタグを配備する。
+   app側では `tayori.moz-sec.com` を[Preview専用](https://developers.cloudflare.com/workers/previews/custom-domains/)にする。
+   本番の同名ホストを `tayori-public` に割り当てる。
+   同じホストの割り当てが競合したら保護を維持したまま停止し、DNS、証明書、各Workerの担当範囲を確認する。
+4. 公開ホストの配信元が切り替わり、管理APIが404になることを確認してから、公開ホストだけをAccessの対象から外す。
+   未認証で閲覧とログイン先を確認し、本人用とPreviewの認証を再確認する。公開設定を戻した直後に、同じURLで記事が返らないことも確認する。
+5. 切り戻す場合は先に公開ホストをAccessで保護し、公開Workerの割り当てを外してから変数を `false` に戻して再配備する。
+
 ## タグリリースの設計
 
 Release ワークフローはタグ名を検証し、対象コミットが `origin/main` の履歴に含まれることを確認する。続いて Security ワークフローを再利用し、依存関係の監査と Semgrep を実行する。
-両方の検査に成功した場合だけ、production Environment で型チェック、テスト、ビルドを実行する。その後、D1 migration、app、collector の順に更新する。ビルド成果物は同じジョブ内で
+両方の検査に成功した場合だけ、production Environment で型チェック、テスト、ビルドを実行する。その後、D1 migration、app、collector の順に更新する。
+公開を有効にした場合は最後に公開Workerも更新する。ビルド成果物は同じジョブ内で
 `cf deploy --prebuilt` に渡し、再ビルドしない。
 
 本番更新は共通concurrencyグループで直列化し、進行中のデプロイを新しいタグでキャンセルしない。待機中の実行は新しい実行で置換される場合があるため、タグは前のリリース結果を確認してから打つ。タグの付け直しは禁止し、
@@ -187,7 +202,7 @@ bindingは`cloudflare.config.ts`がPreview modeで `tayori-preview-db` を指定
 ### 4. Workers Buildsとの二重配備を防ぐ
 
 GitHub Actionsを唯一のデプロイ経路にするため、Cloudflare Dashboardの既存Worker `tayori` で **Settings → Builds** を開き、接続済みGitリポジトリを切断する。
-`tayori-app`、`tayori-collector-preview`、`tayori-collector`もWorkers Buildsに接続しない。Cloudflare連携のBuild
+`tayori-app`、`tayori-public`、`tayori-collector-preview`、`tayori-collector`もWorkers Buildsに接続しない。Cloudflare連携のBuild
 checkが残っていないことを次のpushで確認する。
 
 ### 5. 初回配備を確認

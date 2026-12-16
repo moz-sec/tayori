@@ -18,6 +18,8 @@ export function humanError(error: unknown): string {
     SOURCE_ALREADY_EXISTS: "この購読先はすでに登録されています。",
     SOURCE_VERSION_CONFLICT:
       "購読設定がほかで更新されました。設定を開き直してから保存してください。",
+    INVALID_PUBLIC_FEED:
+      "認証情報やクエリを含む購読先は公開できません。URLを変更した場合は保存後に公開設定をやり直してください。",
     INVALID_FEED_URL: "公開されているHTTP/HTTPSのフィードURLを入力してください。",
     VERSION_CONFLICT: "記事の状態が更新されました。再読み込みしてください。",
     ORIGIN_NOT_ALLOWED: "リクエストの送信元を確認できませんでした。",

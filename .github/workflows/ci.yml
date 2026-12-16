@@ -45,6 +45,7 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - run: npm run build:public --workspace @tayori/app
       - run: npm run build
       - name: Install browser for E2E
         run: npx playwright install --with-deps chromium

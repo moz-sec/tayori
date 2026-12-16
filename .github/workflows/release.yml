@@ -42,6 +42,7 @@ jobs:
     environment: production
     env:
       CI: "true"
+      TAYORI_PUBLIC_READY: ${{ vars.TAYORI_PUBLIC_READY }}
       TAYORI_D1_DATABASE_ID: ${{ vars.TAYORI_D1_DATABASE_ID }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       RELEASE_TAG: ${{ github.ref_name }}
@@ -64,6 +65,11 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Build public reader separately
+        if: env.TAYORI_PUBLIC_READY == 'true'
+        run: |
+          npm run build:public --workspace @tayori/app
+          mv apps/app/.cloudflare/output "$RUNNER_TEMP/public-output"
       - run: npm run build
       - name: Migrate D1 and deploy verified build
         env:
@@ -90,6 +96,14 @@ jobs:
           npm run db:migrate:remote
           npm exec --workspace @tayori/app -- cf deploy --prebuilt --force --secrets-file "$TAYORI_SECRETS_FILE" --tag "$RELEASE_TAG"
           npm exec --workspace @tayori/collector -- cf deploy --prebuilt --force --tag "$RELEASE_TAG"
+      - name: Deploy public reader after Access verification
+        if: env.TAYORI_PUBLIC_READY == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          mv apps/app/.cloudflare/output "$RUNNER_TEMP/app-output"
+          mv "$RUNNER_TEMP/public-output" apps/app/.cloudflare/output
+          npm exec --workspace @tayori/app -- cf deploy --prebuilt --mode public --tag "$RELEASE_TAG"
       - name: Record release result
         if: always()
         env:
@@ -99,5 +113,5 @@ jobs:
             echo "Release: $RELEASE_TAG"
             echo "Commit: $(git rev-parse HEAD)"
             echo "Result: $RELEASE_STATUS"
-            echo 'Deployment order: D1 migrations → app → collector. See step logs for individual results.'
+            echo 'Deployment order: D1 migrations → app → collector → public (when enabled). See step logs for individual results.'
           } >> "$GITHUB_STEP_SUMMARY"
