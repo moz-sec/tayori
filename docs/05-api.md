@@ -59,7 +59,7 @@
   - 成功: 200
 
 - Method / Path: GET /articles
-  - 入力・役割: scope, folderId, sourceId, cursor, limit
+  - 入力・役割: scope, sort, folderId, sourceId, cursor, limit
   - 成功: 200
 
 - Method / Path: GET /articles/:id
@@ -96,6 +96,8 @@
   - 成功: 200
 
 `scope` には `all`、`recommended`（購読中のおすすめ記事）、`unread`、`read-later`、`starred` を指定します。
+並び順は `sort=newest`（新着順）が初期値です。`scope=recommended` のときだけ `sort=score`（Clefのスコアが高い順）を指定できます。
+同点の記事は新着順に並べ、スコアがない記事は末尾にまとめます。並び順を変更した場合は `cursor` を省略して先頭から取得してください。
 フォルダを指定すると、その子孫にある購読先の記事も対象になります。`cursor` の順序キーは検証し、SQLに直接連結しません。
 
 `GET /status` の収集状態には次の値も含まれる。日時は ISO 8601 形式である。

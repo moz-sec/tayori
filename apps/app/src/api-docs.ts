@@ -417,10 +417,12 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
     method: "get",
     path: "/articles",
     summary: "記事一覧",
-    description: "記事一覧の上限は50件です。cursorを使って続きを取得できます。",
+    description:
+      "記事一覧の上限は50件です。初期値は新着順です。おすすめではsort=scoreでClefのスコアが高い順に取得できます。続きは同じ並び順でcursorを指定します。",
     request: {
       query: z.object({
         scope: z.enum(ARTICLE_SCOPES).optional(),
+        sort: z.enum(["newest", "score"]).optional(),
         folderId: z.string().optional(),
         sourceId: z.string().optional(),
         cursor: z.string().optional(),

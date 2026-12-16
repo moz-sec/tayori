@@ -47,10 +47,30 @@ test("共通の関心事項を保存し、おすすめと全記事を切り替�
   await dialog.getByRole("button", { name: "おすすめ設定を保存" }).click();
   await expect(dialog.getByText("おすすめ設定を保存しました。")).toBeVisible();
   await dialog.getByRole("button", { name: "閉じる" }).click();
-  await expect(page.locator("article")).toHaveCount(1);
+  await expect(page.locator("article")).toHaveCount(2);
   await expect(page.getByText("Clef 62.5%")).toBeVisible();
   await page.getByRole("link", { name: "すべての記事", exact: true }).click();
   await expect(page.locator("article")).toHaveCount(50);
+});
+
+test("おすすめ全体をClefスコア順に並べ、追加読み込みと履歴移動でも順序を保つ", async ({ page }) => {
+  const sort = page.getByLabel("おすすめの並び順");
+  await expect(sort).toHaveCount(0);
+  await page.getByRole("link", { name: "おすすめ", exact: true }).click();
+  const articles = page.locator("article");
+  await expect(articles.first()).toContainText("テスト記事 01");
+  await sort.selectOption("score");
+  await expect(articles.first()).toContainText("テスト記事 55");
+  await expect(articles.nth(1)).toContainText("テスト記事 01");
+  await page.reload();
+  await expect(sort).toHaveValue("score");
+  await page.getByRole("button", { name: "さらに読み込む" }).click();
+  await expect(articles).toHaveCount(55);
+  await expect(articles.last()).toContainText("テスト記事 54");
+  await sort.selectOption("newest");
+  await expect(articles.first()).toContainText("テスト記事 01");
+  await page.goBack();
+  await expect(articles.first()).toContainText("テスト記事 55");
 });
 
 test("サイドバーの開閉ボタンはそれぞれの表示状態にだけ現れる", async ({ page }) => {

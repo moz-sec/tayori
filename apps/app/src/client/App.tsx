@@ -52,7 +52,7 @@ export function App() {
     }
   };
   const [navigation, setNavigation] = useState(() => readNavigation(window.location.href));
-  const { scope, folderId, sourceId } = navigation;
+  const { scope, folderId, sourceId, sort = "newest" } = navigation;
   const navigationRef = useRef(navigation);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [folderDialog, setFolderDialog] = useState<FolderDialog | null>(null);
@@ -170,7 +170,7 @@ export function App() {
       showProgress = false,
       onFailure?: () => void,
     ): Promise<boolean> => {
-      const selection = { scope, folderId, sourceId };
+      const selection = { scope, folderId, sourceId, sort };
       const view = navigationKey(selection);
       if (view !== currentViewRef.current) return false;
       if (
@@ -193,6 +193,7 @@ export function App() {
       });
       try {
         const query = new URLSearchParams({ scope, limit: "50" });
+        if (sort === "score") query.set("sort", sort);
         if (folderId) query.set("folderId", folderId);
         if (sourceId) query.set("sourceId", sourceId);
         if (append && nextCursor) query.set("cursor", nextCursor);
@@ -256,12 +257,12 @@ export function App() {
         }
       }
     },
-    [scope, folderId, sourceId, nextCursor, changeSelection, navigate],
+    [scope, sort, folderId, sourceId, nextCursor, changeSelection, navigate],
   );
 
   useEffect(() => {
     void reload(false, false, false);
-  }, [scope, folderId, sourceId]);
+  }, [scope, sort, folderId, sourceId]);
 
   /** Displays the result of an action in the page notification. */
   const tell = (message: string, error = false) => {
@@ -598,7 +599,7 @@ export function App() {
         )}
         <main className="tayori-reader mx-auto w-full max-w-4xl flex-1 px-6 py-12 sm:px-12 sm:py-14 lg:px-16">
           <div className="tayori-reader-header mb-6 flex flex-wrap items-end justify-between gap-3">
-            <div>
+            <div className="flex flex-wrap items-center gap-3">
               <h1
                 ref={articleHeadingRef}
                 tabIndex={-1}
@@ -606,6 +607,23 @@ export function App() {
               >
                 {heading}
               </h1>
+              {scope === "recommended" && (
+                <select
+                  aria-label="おすすめの並び順"
+                  className="select select-sm w-auto"
+                  value={sort}
+                  disabled={markingRead}
+                  onChange={(event) =>
+                    navigate({
+                      ...navigation,
+                      sort: event.currentTarget.value === "score" ? "score" : "newest",
+                    })
+                  }
+                >
+                  <option value="newest">新着順</option>
+                  <option value="score">Clefスコア順</option>
+                </select>
+              )}
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <button

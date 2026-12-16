@@ -104,6 +104,51 @@ describe("subscription management API", () => {
     }
   });
 
+  it("paginates recommendations by score, time and ID with unscored articles last", async () => {
+    const db = database();
+    const request = (query: string) =>
+      api.request("http://localhost/api/v1/articles?limit=1&" + query, {}, {
+        DB: db.binding,
+      } as Env);
+    const ranked = "scope=recommended&sort=score";
+    try {
+      for (const [id, score, at] of [
+        ["a", 0.875, 100],
+        ["b", 0.875, 100],
+        ["c", 0.875, 101],
+        ["d", 0, 120],
+        ["e", null, 200],
+      ] as const) {
+        db.sqlite
+          .prepare(
+            "INSERT INTO item_keys(id,source_id,key_hash,first_seen_at) VALUES (?,'source',?,?)",
+          )
+          .run(id, id, at);
+        db.sqlite
+          .prepare(
+            "INSERT INTO articles(id,title,url,first_seen_at,expires_at,clef_score) VALUES (?,?,?, ?,unixepoch()+3600,?)",
+          )
+          .run(id, id, "https://tayori.invalid/" + id, at, score);
+      }
+      let cursor: string | null = null;
+      for (const id of ["c", "b", "a", "d", "article", "e"]) {
+        const page = await (await request(ranked + (cursor ? "&cursor=" + cursor : ""))).json();
+        expect(page.data).toMatchObject([{ id }]);
+        cursor = page.nextCursor;
+        if (id === "c")
+          expect((await request("scope=recommended&cursor=" + cursor)).status).toBe(400);
+      }
+      expect(cursor).toBeNull();
+      const newest = await (await request("scope=recommended")).json();
+      expect(newest.data[0].id).toBe("article");
+      expect((await request(ranked + "&cursor=" + newest.nextCursor)).status).toBe(400);
+      expect((await request("sort=score")).status).toBe(400);
+      expect((await request("scope=recommended&sort=bad")).status).toBe(400);
+    } finally {
+      db.sqlite.close();
+    }
+  });
+
   it("only filters the recommended scope, including when the selection fails or is pending", async () => {
     const db = database();
     const list = async (scope: string) =>

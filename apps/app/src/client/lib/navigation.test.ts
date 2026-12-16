@@ -20,6 +20,16 @@ describe("reader URL navigation", () => {
     }
   });
 
+  it("restores score sorting only on the recommended view", () => {
+    const href = "/?scope=recommended&sort=score";
+    const scored = readNavigation(href);
+    expect(navigationHref(scored)).toBe(href);
+    expect(navigationKey(scored)).not.toBe(navigationKey(readNavigation("/?scope=recommended")));
+    expect(navigationHref(ALL_ARTICLES, href)).toBe("/");
+    expect(readNavigation(href + "&sourceId=feed").sort).toBeUndefined();
+    expect(readNavigation("/?scope=unread&sort=score").sort).toBeUndefined();
+  });
+
   it("uses one unambiguous selection when parameters conflict or repeat", () => {
     const view = readNavigation("/?scope=starred&folderId=folder&sourceId=feed&sourceId=other");
     expect(view).toEqual({ scope: "all", folderId: null, sourceId: "feed" });

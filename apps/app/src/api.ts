@@ -559,11 +559,15 @@ api.get("/subscriptions.opml", async (c) => {
 api.get("/articles", async (c) => {
   const scope = c.req.query("scope") ?? "all";
   if (!ARTICLE_SCOPES.some((item) => item === scope)) throw new ApiError(400, "INVALID_SCOPE");
+  const sort = c.req.query("sort") ?? "newest";
+  const byScore = sort === "score";
+  if (byScore ? scope !== "recommended" : sort !== "newest")
+    throw new ApiError(400, "INVALID_SORT");
   const sourceId = optionalId(c.req.query("sourceId"));
   const folderId = optionalId(c.req.query("folderId"));
   const limit =
     c.req.query("limit") === undefined ? 50 : readInteger(Number(c.req.query("limit")), 1, 50);
-  const cursor = c.req.query("cursor") ? decodeCursor(c.req.query("cursor")!) : null;
+  const cursor = c.req.query("cursor") ? decodeCursor(c.req.query("cursor")!, byScore) : null;
   const where = ["(a.expires_at > ? OR a.starred = 1 OR a.read_later = 1)"];
   const values: Array<string | number | null> = [unixNow()];
   if (scope === "recommended")
@@ -585,11 +589,13 @@ api.get("/articles", async (c) => {
     ) SELECT id FROM descendants)`);
     values.push(folderId);
   }
+  // A missing score sorts below even a valid zero. Use the same key for pagination.
+  const keys = ["COALESCE(a.published_at, a.first_seen_at)", "a.id"];
+  if (byScore) keys.unshift("COALESCE(a.clef_score, -1)");
   if (cursor) {
-    where.push(
-      "(COALESCE(a.published_at, a.first_seen_at) < ? OR (COALESCE(a.published_at, a.first_seen_at) = ? AND a.id < ?))",
-    );
-    values.push(cursor.at, cursor.at, cursor.id);
+    where.push(`(${keys.join(", ")}) < (${keys.map(() => "?").join(", ")})`);
+    if (cursor.score !== undefined) values.push(cursor.score);
+    values.push(cursor.at, cursor.id);
   }
   values.push(limit + 1);
   const result = await c.env.DB.prepare(
@@ -600,7 +606,7 @@ api.get("/articles", async (c) => {
      FROM articles a JOIN item_keys k ON k.id = a.id JOIN sources s ON s.id = k.source_id
      LEFT JOIN article_summaries sm ON sm.article_id = a.id
      WHERE ${where.join(" AND ")}
-     ORDER BY COALESCE(a.published_at, a.first_seen_at) DESC, a.id DESC LIMIT ?`,
+     ORDER BY ${keys.join(" DESC, ")} DESC LIMIT ?`,
   )
     .bind(...values)
     .all<ArticleRow>();
@@ -610,7 +616,7 @@ api.get("/articles", async (c) => {
   const last = page.at(-1);
   return c.json({
     data: page.map(articleDto),
-    nextCursor: hasMore && last ? encodeCursor(last) : null,
+    nextCursor: hasMore && last ? encodeCursor(last, byScore) : null,
   });
 });
 
@@ -1151,22 +1157,33 @@ function unixNow(): number {
   return Math.floor(Date.now() / 1000);
 }
 
-function encodeCursor(row: ArticleRow): string {
-  const payload = JSON.stringify({ at: row.published_at ?? row.first_seen_at, id: row.id });
+function encodeCursor(row: ArticleRow, byScore: boolean): string {
+  const payload = JSON.stringify({
+    at: row.published_at ?? row.first_seen_at,
+    id: row.id,
+    score: byScore ? (row.clef_score ?? -1) : undefined,
+  });
   return btoa(String.fromCharCode(...new TextEncoder().encode(payload)))
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/g, "");
 }
 
-function decodeCursor(value: string): { at: number; id: string } {
+function decodeCursor(value: string, byScore: boolean) {
   if (value.length > 512 || !/^[A-Za-z0-9_-]+$/.test(value))
     throw new ApiError(400, "INVALID_CURSOR");
   try {
     const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
     const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
     const payload = asRecord(JSON.parse(new TextDecoder().decode(bytes)));
-    return { at: readInteger(payload.at, 0, 4_102_444_800), id: readId(payload.id) };
+    const score = payload.score;
+    if (
+      byScore !== (score !== undefined) ||
+      (score !== undefined &&
+        (typeof score !== "number" || (score !== -1 && (score < 0 || score > 1))))
+    )
+      throw new ApiError(400, "INVALID_CURSOR");
+    return { score, at: readInteger(payload.at, 0, 4_102_444_800), id: readId(payload.id) };
   } catch {
     throw new ApiError(400, "INVALID_CURSOR");
   }
