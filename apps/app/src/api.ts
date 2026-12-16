@@ -731,7 +731,7 @@ api.post("/articles/:id/summary", async (c) => {
     .prepare(
       `INSERT INTO article_summaries(article_id, status, requested_at) VALUES (?, 'queued', ?)
        ON CONFLICT(article_id) DO UPDATE SET status = 'queued', error_code = NULL, lease_until = NULL,
-         requested_at = excluded.requested_at, completed_at = NULL
+         requested_at = excluded.requested_at, completed_at = NULL, auto_content_hash = NULL
        WHERE ? = 0 AND (article_summaries.status = 'failed'
           OR (article_summaries.status = 'done' AND article_summaries.requested_at = ?)
           OR (article_summaries.status = 'running' AND article_summaries.lease_until <= ?)
@@ -1183,7 +1183,11 @@ function decodeCursor(value: string, byScore: boolean) {
         (typeof score !== "number" || (score !== -1 && (score < 0 || score > 1))))
     )
       throw new ApiError(400, "INVALID_CURSOR");
-    return { score, at: readInteger(payload.at, 0, 4_102_444_800), id: readId(payload.id) };
+    return {
+      score,
+      at: readInteger(payload.at, -8_640_000_000_000, 8_640_000_000_000),
+      id: readId(payload.id),
+    };
   } catch {
     throw new ApiError(400, "INVALID_CURSOR");
   }

@@ -83,7 +83,10 @@ describe("POST /articles/:id/summary", () => {
       `);
       const sendBatch = vi.fn();
       const auto = () => enqueueAutoSummaries({ DB: db.binding, JOBS: { sendBatch } }, "job", NOW);
-      if (first === "auto") await auto();
+      if (first === "auto") {
+        await auto();
+        expect(row()).toMatchObject({ auto_content_hash: "hash-1" });
+      }
       if (first === "bulk") await post("a", "?onlyMissing=true");
       await post();
       await auto();

@@ -1,4 +1,8 @@
-import { enqueueRecommendations, processRecommendation, recoverRecommendations } from "./recommend";
+import {
+  storeWithRecommendations,
+  processRecommendation,
+  recoverRecommendations,
+} from "./recommend";
 import type { RecommendationMode, QueueMessage } from "@tayori/shared";
 import { classifyD1QuotaError } from "@tayori/shared/d1-errors";
 import { dispatchFetchJob } from "@tayori/shared/fetch-jobs";
@@ -405,41 +409,14 @@ async function readLimitedText(response: Response): Promise<string> {
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
 }
 
-/** Dispatch even if a later chunk fails. A retry won't see committed keys as new. */
+/** Inserts new entries and updates changed content while preserving reading state and retention. */
 async function collectArticles(
   env: Env,
   source: SourceRow,
   articles: Awaited<ReturnType<typeof parseFeed>>["articles"],
   now: number,
-) {
-  const newIds: string[] = [];
-  try {
-    await storeArticles(env.DB, source, articles, now, newIds);
-  } finally {
-    if (source.recommendation_mode === "clef" && newIds.length) {
-      try {
-        await enqueueRecommendations(
-          env,
-          source.id,
-          source.ai_generation,
-          newIds,
-          Math.floor(Date.now() / 1000),
-        );
-      } catch {
-        console.error({ event: "recommendation_dispatch", outcome: "failed" });
-      }
-    }
-  }
-}
-
-/** Inserts new entries and updates changed content while preserving reading state and retention. */
-async function storeArticles(
-  db: D1Database,
-  source: SourceRow,
-  articles: Awaited<ReturnType<typeof parseFeed>>["articles"],
-  now: number,
-  newIds: string[],
 ): Promise<void> {
+  const db = env.DB;
   const { generation } = source;
   const incoming = new Map<string, Awaited<ReturnType<typeof parseFeed>>["articles"][number]>();
   for (const article of articles) {
@@ -469,16 +446,17 @@ async function storeArticles(
 
   // 13 entries use 97 binds and leave room for summary dispatch within 50 queries.
   const changed = [...incoming.entries()];
+  const writes: D1PreparedStatement[] = [];
   for (let offset = 0; offset < changed.length; offset += 13) {
     const chunk = changed.slice(offset, offset + 13);
-    const [inserted] = await db.batch<{ id: string }>([
+    const statements = [
       db
         .prepare(
           `WITH incoming(id) AS (VALUES ${chunk.map(() => "(?)").join(",")})
          INSERT INTO item_keys(id, source_id, key_hash, first_seen_at)
          SELECT id, ?, id, ? FROM incoming
          WHERE EXISTS (SELECT 1 FROM sources WHERE id = ? AND generation = ? AND status = 'active')
-         ON CONFLICT(source_id, key_hash) DO NOTHING RETURNING id`,
+         ON CONFLICT(source_id, key_hash) DO NOTHING`,
         )
         .bind(...chunk.map(([hash]) => hash), source.id, now, source.id, generation),
       db
@@ -516,8 +494,18 @@ async function storeArticles(
           source.id,
           generation,
         ),
-    ]);
-    newIds.push(...inserted.results.map((row) => row.id));
+    ];
+    if (source.recommendation_mode === "clef") writes.push(...statements);
+    else await db.batch(statements);
+  }
+  if (writes.length) {
+    await storeWithRecommendations(
+      env,
+      source,
+      changed.map(([id]) => id),
+      writes,
+      Math.floor(Date.now() / 1000),
+    );
   }
 }
 

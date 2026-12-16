@@ -113,10 +113,10 @@ describe("subscription management API", () => {
     const ranked = "scope=recommended&sort=score";
     try {
       for (const [id, score, at] of [
-        ["a", 0.875, 100],
-        ["b", 0.875, 100],
+        ["a", 0.875, -2_208_988_800],
+        ["b", 0.875, -2_208_988_800],
         ["c", 0.875, 101],
-        ["d", 0, 120],
+        ["d", 0, 4_102_444_801],
         ["e", null, 200],
       ] as const) {
         db.sqlite
@@ -140,7 +140,7 @@ describe("subscription management API", () => {
       }
       expect(cursor).toBeNull();
       const newest = await (await request("scope=recommended")).json();
-      expect(newest.data[0].id).toBe("article");
+      expect(newest.data[0].id).toBe("d");
       expect((await request(ranked + "&cursor=" + newest.nextCursor)).status).toBe(400);
       expect((await request("sort=score")).status).toBe(400);
       expect((await request("scope=recommended&sort=bad")).status).toBe(400);

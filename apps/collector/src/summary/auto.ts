@@ -24,15 +24,15 @@ export async function enqueueAutoSummaries(
   // D1 serializes this batch. changes() counts only the claims won in this transaction.
   const [claimed] = await env.DB.batch<{ article_id: string }>([
     env.DB.prepare(
-      `INSERT INTO article_summaries(article_id, status, requested_at)
-       SELECT a.id, 'queued', ? FROM recommendation_jobs j
+      `INSERT INTO article_summaries(article_id, status, requested_at, auto_content_hash)
+       SELECT a.id, 'queued', ?, a.content_hash FROM recommendation_jobs j
        JOIN sources s ON s.id = j.source_id AND s.ai_generation = j.ai_generation
        JOIN json_each(j.article_ids) incoming
        JOIN articles a ON a.id = incoming.value
        JOIN item_keys k ON k.id = a.id AND k.source_id = s.id
        WHERE j.id = ? AND j.stage = 'summary' AND s.status = 'active'
          AND s.recommendation_mode = 'clef' AND s.auto_summary = 'recommended'
-         AND a.recommendation = 'selected' AND (a.clef_score IS NULL OR a.clef_score >= ${CLEF_THRESHOLD_SQL} / 100.0)
+         AND a.content_hash IS NOT NULL AND a.recommendation = 'selected' AND (a.clef_score IS NULL OR a.clef_score >= ${CLEF_THRESHOLD_SQL} / 100.0)
          AND NOT EXISTS (SELECT 1 FROM article_summaries WHERE article_id = a.id)
          AND NOT EXISTS (SELECT 1 FROM app_state WHERE key = 'ai_paused_until' AND CAST(value AS INTEGER) > ?)
        ORDER BY incoming.key

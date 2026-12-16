@@ -12,33 +12,52 @@ const dayOf = (now: number) => new Date(now * 1000).toISOString().slice(0, 10);
 const DELIVERY_SECONDS = 3600;
 const LEASE_SECONDS = 300;
 
-export async function enqueueRecommendations(
+/** Inspect keys before inserting them, inside the same transaction as the article writes. */
+export async function storeWithRecommendations(
   env: Env,
-  sourceId: string,
-  aiGeneration: number,
+  source: { id: string; generation: number; ai_generation: number },
   ids: string[],
+  writes: D1PreparedStatement[],
   now: number,
 ) {
-  const batches = [];
-  for (let i = 0; i < ids.length; i += RECOMMEND_BATCH_SIZE) {
-    batches.push({ id: crypto.randomUUID(), ids: ids.slice(i, i + RECOMMEND_BATCH_SIZE) });
-  }
-  // Keep a durable record before sending. A quota skip creates no retriable work.
   const day = dayOf(now);
-  const ops = batches.length * SUMMARY_QUEUE_RESERVATION;
-  const [, inserted] = await env.DB.batch<{ id: string }>([
+  const [inserted] = await env.DB.batch<{ id: string }>([
     env.DB.prepare(
-      `INSERT INTO daily_usage(day_utc,reserved_queue_ops)
-       SELECT ?, ? WHERE EXISTS (SELECT 1 FROM app_state WHERE key = 'interests' AND value <> '')
-         AND NOT EXISTS (SELECT 1 FROM app_state WHERE key = 'ai_paused_until' AND CAST(value AS INTEGER) > ?)
-       ON CONFLICT(day_utc) DO UPDATE SET reserved_queue_ops = reserved_queue_ops + excluded.reserved_queue_ops
-         WHERE reserved_queue_ops + excluded.reserved_queue_ops <= ? AND reserved_ai_neurons + ? <= ?`,
-    ).bind(day, ops, now, AUTO_QUEUE_OPS, RESERVATION, AUTO_NEURONS),
-    env.DB.prepare(
-      `INSERT INTO recommendation_jobs(id,source_id,ai_generation,article_ids,stage,lease_until,dispatch_after)
-       SELECT json_extract(value,'$.id'),?,?,json_extract(value,'$.ids'),'pending',0,?
-       FROM json_each(?) WHERE changes() > 0 RETURNING id`,
-    ).bind(sourceId, aiGeneration, now + DELIVERY_SECONDS, JSON.stringify(batches)),
+      `WITH fresh AS (
+         SELECT value AS id, CAST((row_number() OVER (ORDER BY key) - 1) / ? AS INTEGER) AS batch_no
+         FROM json_each(?) incoming
+         WHERE NOT EXISTS (SELECT 1 FROM item_keys k WHERE k.source_id=? AND k.key_hash=incoming.value)
+       ), batches AS (SELECT json_group_array(id) AS ids FROM fresh GROUP BY batch_no)
+       INSERT INTO recommendation_jobs(id,source_id,ai_generation,article_ids,stage,lease_until,dispatch_after)
+       SELECT lower(hex(randomblob(16))),?,?,ids,'pending',0,? FROM batches
+       WHERE EXISTS (SELECT 1 FROM sources WHERE id=? AND generation=? AND status='active')
+         AND EXISTS (SELECT 1 FROM app_state WHERE key='interests' AND value<>'')
+         AND NOT EXISTS (SELECT 1 FROM app_state WHERE key='ai_paused_until' AND CAST(value AS INTEGER)>?)
+         AND NOT EXISTS (SELECT 1 FROM daily_usage WHERE day_utc=? AND
+           (reserved_queue_ops + (SELECT count(*) FROM batches)*? > ? OR reserved_ai_neurons + ? > ?))
+       RETURNING id`,
+    ).bind(
+      RECOMMEND_BATCH_SIZE,
+      JSON.stringify(ids),
+      source.id,
+      source.id,
+      source.ai_generation,
+      now + DELIVERY_SECONDS,
+      source.id,
+      source.generation,
+      now,
+      day,
+      SUMMARY_QUEUE_RESERVATION,
+      AUTO_QUEUE_OPS,
+      RESERVATION,
+      AUTO_NEURONS,
+    ),
+    env.DB.prepare(`INSERT INTO daily_usage(day_utc,reserved_queue_ops)
+      SELECT ?, changes()*? WHERE changes()>0 ON CONFLICT(day_utc) DO UPDATE SET reserved_queue_ops=reserved_queue_ops+excluded.reserved_queue_ops`).bind(
+      day,
+      SUMMARY_QUEUE_RESERVATION,
+    ),
+    ...writes,
   ]);
   if (inserted.results.length) await dispatch(env, inserted.results, day, now);
 }
@@ -102,6 +121,7 @@ type SavedJob = {
   reserved_day: string | null;
   lease_until: number;
   interests: string | null;
+  revision: string | null;
   auto_summary: string | null;
 };
 
@@ -109,7 +129,7 @@ export async function processRecommendation(env: Env, { jobId }: Job) {
   const now = Math.floor(Date.now() / 1000);
   const day = dayOf(now);
   const job = await env.DB.prepare(
-    `SELECT j.*, s.auto_summary, (SELECT value FROM app_state WHERE key='interests') AS interests
+    `SELECT j.*, s.auto_summary, (SELECT value FROM app_state WHERE key='interests') AS interests, (SELECT value FROM app_state WHERE key='interests_revision') AS revision
      FROM recommendation_jobs j LEFT JOIN sources s ON s.id=j.source_id AND s.ai_generation=j.ai_generation
        AND s.status='active' AND s.recommendation_mode='clef' WHERE j.id=?`,
   )
@@ -146,14 +166,14 @@ export async function processRecommendation(env: Env, { jobId }: Job) {
     return;
   }
   const owner = crypto.randomUUID();
-  // A reclaimed job reuses its current-day reservation. Only its owner can settle it.
-  const reserve = job.reserved_day === day ? 0 : RESERVATION;
+  // A previous owner may already have run inference. Keep its reservation and claim a new one.
   const [claimed] = await env.DB.batch([
     env.DB.prepare(
       `UPDATE recommendation_jobs SET stage='running',owner=?,reserved_day=?,lease_until=?,dispatch_after=?
        WHERE id=? AND stage=? AND lease_until=? AND reserved_day IS ?
          AND EXISTS (SELECT 1 FROM sources WHERE id=source_id AND ai_generation=recommendation_jobs.ai_generation)
          AND EXISTS (SELECT 1 FROM app_state WHERE key='interests' AND value=?)
+         AND (SELECT value FROM app_state WHERE key='interests_revision') IS ?
          AND NOT EXISTS (SELECT 1 FROM app_state WHERE key='ai_paused_until' AND CAST(value AS INTEGER)>?)
          AND COALESCE((SELECT reserved_ai_neurons FROM daily_usage WHERE day_utc=?),0)+?<=?`,
     ).bind(
@@ -166,15 +186,16 @@ export async function processRecommendation(env: Env, { jobId }: Job) {
       job.lease_until,
       job.reserved_day,
       job.interests,
+      job.revision,
       now,
       day,
-      reserve,
+      RESERVATION,
       AUTO_NEURONS,
     ),
     env.DB.prepare(`INSERT INTO daily_usage(day_utc,reserved_ai_neurons) SELECT ?, ? WHERE changes()>0
       ON CONFLICT(day_utc) DO UPDATE SET reserved_ai_neurons=reserved_ai_neurons+excluded.reserved_ai_neurons`).bind(
       day,
-      reserve,
+      RESERVATION,
     ),
   ]);
   if (!claimed.meta.changes) {
@@ -245,6 +266,7 @@ export async function processRecommendation(env: Env, { jobId }: Job) {
          FROM (SELECT CASE WHEN articles.content_hash IS json_extract(d.value,'$.hash')
          AND EXISTS (SELECT 1 FROM sources WHERE id=? AND ai_generation=? AND status='active')
          AND EXISTS (SELECT 1 FROM app_state WHERE key='interests' AND value=?)
+         AND (SELECT value FROM app_state WHERE key='interests_revision') IS ?
          THEN json_extract(d.value,'$.score') END AS score))
        FROM json_each(?) d WHERE articles.id=json_extract(d.value,'$.id')
          AND EXISTS (SELECT 1 FROM recommendation_jobs WHERE id=? AND owner=? AND stage='running')`,
@@ -252,6 +274,7 @@ export async function processRecommendation(env: Env, { jobId }: Job) {
       job.source_id,
       job.ai_generation,
       job.interests,
+      job.revision,
       JSON.stringify(decisions),
       jobId,
       owner,
