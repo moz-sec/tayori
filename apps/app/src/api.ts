@@ -673,18 +673,26 @@ api.post("/articles/:id/summary", async (c) => {
     throw new ApiError(429, aiFull ? "AI_DAILY_LIMIT" : "QUEUE_DAILY_LIMIT");
   }
 
-  // A concurrent request may have queued it between the read above and here.
+  // Retry concurrent failures, but regenerate only the completed result seen before reserving.
   const claimed = await db
     .prepare(
       `INSERT INTO article_summaries(article_id, status, requested_at) VALUES (?, 'queued', ?)
        ON CONFLICT(article_id) DO UPDATE SET status = 'queued', error_code = NULL, lease_until = NULL,
          requested_at = excluded.requested_at, completed_at = NULL
-       WHERE ? = 0 AND (article_summaries.status NOT IN ('queued', 'running')
+       WHERE ? = 0 AND (article_summaries.status = 'failed'
+          OR (article_summaries.status = 'done' AND article_summaries.requested_at = ?)
           OR (article_summaries.status = 'running' AND article_summaries.lease_until <= ?)
           OR (article_summaries.status = 'queued' AND article_summaries.requested_at <= ?))
        RETURNING article_id`,
     )
-    .bind(id, now, Number(onlyMissing || !current), now, now - SUMMARY_QUEUED_TIMEOUT_SECONDS)
+    .bind(
+      id,
+      now,
+      Number(onlyMissing),
+      current?.status === "done" ? current.requested_at : null,
+      now,
+      now - SUMMARY_QUEUED_TIMEOUT_SECONDS,
+    )
     .first<{ article_id: string }>();
   if (!claimed) {
     await releaseSummaryBudget(db, day).run();

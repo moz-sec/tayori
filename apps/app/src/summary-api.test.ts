@@ -110,22 +110,46 @@ describe("POST /articles/:id/summary", () => {
     },
   );
 
-  it("releases the reservation if another request finishes before onlyMissing claims the article", async () => {
-    db.sqlite.exec(`
+  it.each(["", "?onlyMissing=true"])(
+    "reuses a concurrent success and releases the reservation for POST %s",
+    async (query) => {
+      db.sqlite.exec(`
       CREATE TRIGGER concurrent_summary AFTER INSERT ON daily_usage BEGIN
         INSERT INTO article_summaries(article_id, status, requested_at, summary)
         VALUES ('a', 'done', ${NOW}, '保存済み');
       END;
     `);
-    const response = await post("a", "?onlyMissing=true");
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({
-      skipped: true,
-      data: { status: "done", summary: "保存済み" },
-    });
-    expect(sent).toHaveLength(0);
-    expect(usage()).toEqual({ q: 0, n: 0 });
-  });
+      const response = await post("a", query);
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        skipped: true,
+        data: { status: "done", summary: "保存済み" },
+      });
+      expect(sent).toHaveLength(0);
+      expect(usage()).toEqual({ q: 0, n: 0 });
+    },
+  );
+
+  it.each([true, false])(
+    "retries a concurrent failure only for manual requests (onlyMissing=%s)",
+    async (onlyMissing) => {
+      db.sqlite.exec(`
+      CREATE TRIGGER concurrent_failure AFTER INSERT ON daily_usage BEGIN
+        INSERT INTO article_summaries(article_id, status, requested_at, error_code)
+        VALUES ('a', 'failed', ${NOW}, 'QUEUE_SEND_FAILED');
+      END;
+    `);
+      const response = await post("a", onlyMissing ? "?onlyMissing=true" : "");
+      expect(response.status).toBe(onlyMissing ? 200 : 202);
+      expect(row()).toMatchObject(
+        onlyMissing ? { status: "failed" } : { status: "queued", error_code: null },
+      );
+      expect(sent).toHaveLength(onlyMissing ? 0 : 1);
+      expect(usage()).toEqual(
+        onlyMissing ? { q: 0, n: 0 } : { q: 4, n: SUMMARY_NEURON_RESERVATION },
+      );
+    },
+  );
 
   it("onlyMissing queues a previously unrequested article once", async () => {
     expect((await post("a", "?onlyMissing=true")).status).toBe(202);
