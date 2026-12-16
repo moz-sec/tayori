@@ -3,55 +3,85 @@ import { AUTO_NEURONS, AUTO_QUEUE_OPS, enqueueAutoSummaries } from "./summary/au
 import { isAiDailyLimitError } from "./summary/summarize";
 
 type Job = Extract<QueueMessage, { type: "recommend" }>;
-export const RECOMMEND_BATCH_SIZE = 8;
+const RECOMMEND_BATCH_SIZE = 8;
 const MATCH_THRESHOLD = 0.7;
 const NEURONS_PER_TOKEN = 21_818 / 1_000_000;
 // Reserve at most one Clef context. Settle against usage.input_tokens when available.
 const RESERVATION = Math.ceil(65_536 * NEURONS_PER_TOKEN);
 const dayOf = (now: number) => new Date(now * 1000).toISOString().slice(0, 10);
 
+const DELIVERY_SECONDS = 3600;
+const LEASE_SECONDS = 300;
+
 export async function enqueueRecommendations(
   env: Env,
   sourceId: string,
-  generation: number,
+  aiGeneration: number,
   ids: string[],
   now: number,
 ) {
-  const messages: MessageSendRequest<Job>[] = [];
-  for (let offset = 0; offset < ids.length; offset += RECOMMEND_BATCH_SIZE) {
-    messages.push({
-      body: {
-        schemaVersion: 1,
-        type: "recommend",
-        sourceId,
-        generation,
-        articleIds: ids.slice(offset, offset + RECOMMEND_BATCH_SIZE),
-      },
-    });
+  const batches = [];
+  for (let i = 0; i < ids.length; i += RECOMMEND_BATCH_SIZE) {
+    batches.push({ id: crypto.randomUUID(), ids: ids.slice(i, i + RECOMMEND_BATCH_SIZE) });
   }
+  // Keep a durable record before sending. A quota skip creates no retriable work.
   const day = dayOf(now);
-  const ops = messages.length * SUMMARY_QUEUE_RESERVATION;
-  const reserved = await env.DB.prepare(
-    `INSERT INTO daily_usage(day_utc,reserved_queue_ops)
-     SELECT ?, ? WHERE EXISTS (SELECT 1 FROM app_state WHERE key = 'interests' AND value <> '')
-       AND NOT EXISTS (SELECT 1 FROM app_state WHERE key = 'ai_paused_until' AND CAST(value AS INTEGER) > ?)
-     ON CONFLICT(day_utc) DO UPDATE SET reserved_queue_ops = reserved_queue_ops + excluded.reserved_queue_ops
-       WHERE reserved_queue_ops + excluded.reserved_queue_ops <= ? AND reserved_ai_neurons + ? <= ?
-     RETURNING day_utc`,
-  )
-    .bind(day, ops, now, AUTO_QUEUE_OPS, RESERVATION, AUTO_NEURONS)
-    .first();
-  if (!reserved) return;
+  const ops = batches.length * SUMMARY_QUEUE_RESERVATION;
+  const [, inserted] = await env.DB.batch<{ id: string }>([
+    env.DB.prepare(
+      `INSERT INTO daily_usage(day_utc,reserved_queue_ops)
+       SELECT ?, ? WHERE EXISTS (SELECT 1 FROM app_state WHERE key = 'interests' AND value <> '')
+         AND NOT EXISTS (SELECT 1 FROM app_state WHERE key = 'ai_paused_until' AND CAST(value AS INTEGER) > ?)
+       ON CONFLICT(day_utc) DO UPDATE SET reserved_queue_ops = reserved_queue_ops + excluded.reserved_queue_ops
+         WHERE reserved_queue_ops + excluded.reserved_queue_ops <= ? AND reserved_ai_neurons + ? <= ?`,
+    ).bind(day, ops, now, AUTO_QUEUE_OPS, RESERVATION, AUTO_NEURONS),
+    env.DB.prepare(
+      `INSERT INTO recommendation_jobs(id,source_id,ai_generation,article_ids,stage,lease_until,dispatch_after)
+       SELECT json_extract(value,'$.id'),?,?,json_extract(value,'$.ids'),'pending',0,?
+       FROM json_each(?) WHERE changes() > 0 RETURNING id`,
+    ).bind(sourceId, aiGeneration, now + DELIVERY_SECONDS, JSON.stringify(batches)),
+  ]);
+  if (inserted.results.length) await dispatch(env, inserted.results, day, now);
+}
+
+async function dispatch(env: Env, jobs: { id: string }[], day: string, now: number) {
   try {
-    await env.JOBS.sendBatch(messages);
-  } catch (error) {
-    await env.DB.prepare(
-      "UPDATE daily_usage SET reserved_queue_ops = MAX(0,reserved_queue_ops - ?) WHERE day_utc = ?",
-    )
-      .bind(ops, day)
-      .run();
-    throw error;
+    await env.JOBS.sendBatch(
+      jobs.map(({ id }): MessageSendRequest<Job> => ({
+        body: { schemaVersion: 1, type: "recommend", jobId: id },
+      })),
+    );
+  } catch {
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE daily_usage SET reserved_queue_ops = MAX(0,reserved_queue_ops - ?) WHERE day_utc = ?",
+      ).bind(jobs.length * SUMMARY_QUEUE_RESERVATION, day),
+      env.DB.prepare(
+        "UPDATE recommendation_jobs SET dispatch_after = ? WHERE id IN (SELECT value FROM json_each(?)) AND lease_until <= ?",
+      ).bind(now, JSON.stringify(jobs.map((j) => j.id)), now),
+    ]);
+    console.error({ event: "recommendation_dispatch", outcome: "failed" });
   }
+}
+
+/** Only the final page of the hourly tick has room for recovery within the D1 query limit. */
+export async function recoverRecommendations(env: Env, now: number) {
+  const day = dayOf(now);
+  const [due] = await env.DB.batch<{ id: string }>([
+    env.DB.prepare(
+      `UPDATE recommendation_jobs SET dispatch_after = ? WHERE id IN (
+         SELECT id FROM recommendation_jobs WHERE dispatch_after <= ? AND lease_until <= ?
+         ORDER BY dispatch_after,id LIMIT (SELECT MAX(0,MIN(25,CAST((? - COALESCE(
+           (SELECT reserved_queue_ops FROM daily_usage WHERE day_utc=?),0)) / ? AS INTEGER)))))
+       RETURNING id`,
+    ).bind(now + DELIVERY_SECONDS, now, now, AUTO_QUEUE_OPS, day, SUMMARY_QUEUE_RESERVATION),
+    env.DB.prepare(`INSERT INTO daily_usage(day_utc,reserved_queue_ops)
+      SELECT ?, changes()*? WHERE changes()>0 ON CONFLICT(day_utc) DO UPDATE SET reserved_queue_ops=reserved_queue_ops+excluded.reserved_queue_ops`).bind(
+      day,
+      SUMMARY_QUEUE_RESERVATION,
+    ),
+  ]);
+  if (due.results.length) await dispatch(env, due.results, day, now);
 }
 
 type Article = {
@@ -65,50 +95,99 @@ type Decision = {
   usage?: { input_tokens?: number };
 };
 
-export async function processRecommendation(env: Env, job: Job) {
+type SavedJob = {
+  source_id: string;
+  ai_generation: number;
+  article_ids: string;
+  stage: "pending" | "running" | "summary";
+  reserved_day: string | null;
+  lease_until: number;
+  interests: string | null;
+  auto_summary: string | null;
+};
+
+export async function processRecommendation(env: Env, { jobId }: Job) {
   const now = Math.floor(Date.now() / 1000);
   const day = dayOf(now);
-  const source = await env.DB.prepare(
-    `SELECT s.auto_summary, i.value AS interests FROM sources s
-     JOIN app_state i ON i.key = 'interests' AND i.value <> ''
-     WHERE s.id = ? AND s.generation = ? AND s.status = 'active' AND s.recommendation_mode = 'clef'`,
+  const job = await env.DB.prepare(
+    `SELECT j.*, s.auto_summary, (SELECT value FROM app_state WHERE key='interests') AS interests
+     FROM recommendation_jobs j LEFT JOIN sources s ON s.id=j.source_id AND s.ai_generation=j.ai_generation
+       AND s.status='active' AND s.recommendation_mode='clef' WHERE j.id=?`,
   )
-    .bind(job.sourceId, job.generation)
-    .first<{ auto_summary: string; interests: string }>();
-  if (!source) return;
-  // Duplicate deliveries cannot claim the same articles or charge the budget twice.
-  const [claimed] = await env.DB.batch<Article>([
+    .bind(jobId)
+    .first<SavedJob>();
+  if (!job || job.lease_until > now) return;
+  const ids: string[] = JSON.parse(job.article_ids);
+  const finish = () =>
+    env.DB.prepare("DELETE FROM recommendation_jobs WHERE id=? AND lease_until<=?")
+      .bind(jobId, now)
+      .run();
+  if (!job.auto_summary) {
+    await finish();
+    return;
+  }
+  if (job.stage === "summary") {
+    await enqueueAutoSummaries(env, job.source_id, job.ai_generation, ids, now, jobId);
+    return;
+  }
+  if (!job.interests) {
+    await finish();
+    return;
+  }
+  const articles = (
+    await env.DB.prepare(
+      `SELECT a.id,a.title,a.summary_text,a.content_hash FROM articles a JOIN item_keys k ON a.id=k.id
+       WHERE a.id IN (SELECT value FROM json_each(?)) AND k.source_id=?
+       AND a.recommendation IS NULL AND (a.expires_at>? OR a.starred=1 OR a.read_later=1)`,
+    )
+      .bind(job.article_ids, job.source_id, now)
+      .all<Article>()
+  ).results;
+  if (!articles.length) {
+    await finish();
+    return;
+  }
+  const owner = crypto.randomUUID();
+  // A reclaimed job reuses its current-day reservation. Only its owner can settle it.
+  const reserve = job.reserved_day === day ? 0 : RESERVATION;
+  const [claimed] = await env.DB.batch([
     env.DB.prepare(
-      `UPDATE articles SET recommendation = 'processing'
-       WHERE id IN (SELECT value FROM json_each(?))
-         AND EXISTS (SELECT 1 FROM item_keys k JOIN sources s ON s.id = k.source_id
-                     WHERE k.id = articles.id AND s.id = ? AND s.generation = ? AND s.status = 'active')
-         AND EXISTS (SELECT 1 FROM app_state WHERE key = 'interests' AND value = ?)
-         AND recommendation IS NULL AND (expires_at > ? OR starred = 1 OR read_later = 1)
-         AND NOT EXISTS (SELECT 1 FROM app_state WHERE key = 'ai_paused_until' AND CAST(value AS INTEGER) > ?)
-         AND COALESCE((SELECT reserved_ai_neurons FROM daily_usage WHERE day_utc = ?),0) + ? <= ?
-       RETURNING id, title, summary_text, content_hash`,
+      `UPDATE recommendation_jobs SET stage='running',owner=?,reserved_day=?,lease_until=?,dispatch_after=?
+       WHERE id=? AND stage=? AND lease_until=? AND reserved_day IS ?
+         AND EXISTS (SELECT 1 FROM sources WHERE id=source_id AND ai_generation=recommendation_jobs.ai_generation)
+         AND EXISTS (SELECT 1 FROM app_state WHERE key='interests' AND value=?)
+         AND NOT EXISTS (SELECT 1 FROM app_state WHERE key='ai_paused_until' AND CAST(value AS INTEGER)>?)
+         AND COALESCE((SELECT reserved_ai_neurons FROM daily_usage WHERE day_utc=?),0)+?<=?`,
     ).bind(
-      JSON.stringify(job.articleIds),
-      job.sourceId,
-      job.generation,
-      source.interests,
-      now,
+      owner,
+      day,
+      now + LEASE_SECONDS,
+      now + LEASE_SECONDS,
+      jobId,
+      job.stage,
+      job.lease_until,
+      job.reserved_day,
+      job.interests,
       now,
       day,
-      RESERVATION,
+      reserve,
       AUTO_NEURONS,
     ),
-    env.DB.prepare(
-      `INSERT INTO daily_usage(day_utc,reserved_ai_neurons) SELECT ?, ? WHERE changes() > 0
-       ON CONFLICT(day_utc) DO UPDATE SET reserved_ai_neurons = reserved_ai_neurons + excluded.reserved_ai_neurons`,
-    ).bind(day, RESERVATION),
+    env.DB.prepare(`INSERT INTO daily_usage(day_utc,reserved_ai_neurons) SELECT ?, ? WHERE changes()>0
+      ON CONFLICT(day_utc) DO UPDATE SET reserved_ai_neurons=reserved_ai_neurons+excluded.reserved_ai_neurons`).bind(
+      day,
+      reserve,
+    ),
   ]);
-  const articles = claimed.results;
-  if (!articles.length) return;
+  if (!claimed.meta.changes) {
+    await env.DB.prepare("DELETE FROM recommendation_jobs WHERE id=? AND stage=? AND lease_until=?")
+      .bind(jobId, job.stage, job.lease_until)
+      .run();
+    return;
+  }
 
   const state = {
-    interests: source.interests,
+    interests: job.interests,
     articles: articles.map((a, i) => ({
       key: "item" + i,
       title: a.title.slice(0, 200),
@@ -159,25 +238,52 @@ export async function processRecommendation(env: Env, job: Job) {
       status: valid ? (score >= MATCH_THRESHOLD ? "selected" : "rejected") : "failed",
     };
   });
+  // Save decisions, settle once, and persist the selected-only handoff atomically.
   const [stored] = await env.DB.batch<{ id: string; recommendation: string }>([
     env.DB.prepare(
       `UPDATE articles SET recommendation = CASE WHEN articles.content_hash IS json_extract(d.value,'$.hash')
-         AND EXISTS (SELECT 1 FROM sources WHERE id = ? AND generation = ? AND status = 'active')
-         AND EXISTS (SELECT 1 FROM app_state WHERE key = 'interests' AND value = ?)
+         AND EXISTS (SELECT 1 FROM sources WHERE id=? AND ai_generation=? AND status='active')
+         AND EXISTS (SELECT 1 FROM app_state WHERE key='interests' AND value=?)
          THEN json_extract(d.value,'$.status') ELSE 'failed' END
-       FROM json_each(?) d WHERE articles.id = json_extract(d.value,'$.id') AND articles.recommendation = 'processing' RETURNING id, recommendation`,
-    ).bind(job.sourceId, job.generation, source.interests, JSON.stringify(decisions)),
+       FROM json_each(?) d WHERE articles.id=json_extract(d.value,'$.id')
+         AND EXISTS (SELECT 1 FROM recommendation_jobs WHERE id=? AND owner=? AND stage='running')
+       RETURNING id,recommendation`,
+    ).bind(
+      job.source_id,
+      job.ai_generation,
+      job.interests,
+      JSON.stringify(decisions),
+      jobId,
+      owner,
+    ),
+    env.DB.prepare(`UPDATE daily_usage SET reserved_ai_neurons=MAX(0,reserved_ai_neurons-?+?) WHERE day_utc=?
+      AND EXISTS (SELECT 1 FROM recommendation_jobs WHERE id=? AND owner=? AND stage='running')`).bind(
+      RESERVATION,
+      cost,
+      day,
+      jobId,
+      owner,
+    ),
+    env.DB.prepare(`UPDATE recommendation_jobs SET stage='summary', lease_until=0,dispatch_after=?
+      WHERE id=? AND owner=? AND ?='recommended' AND EXISTS (
+        SELECT 1 FROM articles WHERE id IN (SELECT value FROM json_each(article_ids)) AND recommendation='selected')`).bind(
+      now + LEASE_SECONDS,
+      jobId,
+      owner,
+      job.auto_summary,
+    ),
     env.DB.prepare(
-      "UPDATE daily_usage SET reserved_ai_neurons = MAX(0,reserved_ai_neurons - ? + ?) WHERE day_utc = ?",
-    ).bind(RESERVATION, cost, day),
+      "DELETE FROM recommendation_jobs WHERE id=? AND owner=? AND stage='running'",
+    ).bind(jobId, owner),
   ]);
   const selected = stored.results.filter((d) => d.recommendation === "selected").map((d) => d.id);
-  if (source.auto_summary === "recommended" && selected.length)
+  if (job.auto_summary === "recommended" && selected.length)
     await enqueueAutoSummaries(
       env,
-      job.sourceId,
-      job.generation,
+      job.source_id,
+      job.ai_generation,
       selected,
       Math.floor(Date.now() / 1000),
+      jobId,
     );
 }

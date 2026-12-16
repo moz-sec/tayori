@@ -29,13 +29,7 @@ export type FeedFormat = "rss" | "atom" | "unknown";
 export type QueueMessage =
   | { schemaVersion: 1; type: "tick"; scheduledAt: number; cursor?: string }
   | { schemaVersion: 1; type: "fetch"; jobId: string }
-  | {
-      schemaVersion: 1;
-      type: "recommend";
-      sourceId: string;
-      generation: number;
-      articleIds: string[];
-    }
+  | { schemaVersion: 1; type: "recommend"; jobId: string }
   /** requestedAt is article_summaries.requested_at of the request this message belongs to. */
   | { schemaVersion: 1; type: "summarize"; articleId: string; requestedAt: number };
 

@@ -1,5 +1,5 @@
 import { enqueueAutoSummaries } from "./summary/auto";
-import { enqueueRecommendations, processRecommendation, RECOMMEND_BATCH_SIZE } from "./recommend";
+import { enqueueRecommendations, processRecommendation, recoverRecommendations } from "./recommend";
 import type { AutoSummaryMode, RecommendationMode, QueueMessage } from "@tayori/shared";
 import { classifyD1QuotaError } from "@tayori/shared/d1-errors";
 import { dispatchFetchJob } from "@tayori/shared/fetch-jobs";
@@ -25,6 +25,7 @@ interface SourceRow {
   id: string;
   normalized_url: string;
   auto_summary: AutoSummaryMode;
+  ai_generation: number;
   recommendation_mode: RecommendationMode;
   title: string;
   title_is_custom: number;
@@ -121,18 +122,9 @@ function isQueueMessage(value: unknown): value is QueueMessage {
       Number(message.scheduledAt) >= 0 &&
       (message.cursor === undefined ||
         (typeof message.cursor === "string" && message.cursor.length <= 100))) ||
-      (message.type === "fetch" &&
+      ((message.type === "fetch" || message.type === "recommend") &&
         typeof message.jobId === "string" &&
         message.jobId.length <= 100) ||
-      (message.type === "recommend" &&
-        typeof message.sourceId === "string" &&
-        message.sourceId.length <= 100 &&
-        Number.isSafeInteger(message.generation) &&
-        Number(message.generation) > 0 &&
-        Array.isArray(message.articleIds) &&
-        message.articleIds.length > 0 &&
-        message.articleIds.length <= RECOMMEND_BATCH_SIZE &&
-        message.articleIds.every((id) => typeof id === "string" && id.length <= 100)) ||
       (message.type === "summarize" &&
         typeof message.articleId === "string" &&
         message.articleId.length <= 100 &&
@@ -224,6 +216,7 @@ async function processTick(env: Env, scheduledAtMs: number, cursor?: string): Pr
   }
 
   if (due.length === FETCH_BATCH_LIMIT) await continueTick(env, roundAt, due.at(-1)!.id, now);
+  else await recoverRecommendations(env, now);
 }
 
 /** Reserves the delivery budget before sending the next page of this round. */
@@ -430,7 +423,7 @@ async function collectArticles(
         await enqueueRecommendations(
           env,
           source.id,
-          source.generation,
+          source.ai_generation,
           newIds,
           Math.floor(Date.now() / 1000),
         );
@@ -447,7 +440,7 @@ async function collectArticles(
         await enqueueAutoSummaries(
           env,
           source.id,
-          source.generation,
+          source.ai_generation,
           newIds,
           Math.floor(Date.now() / 1000),
         );

@@ -24,6 +24,7 @@ export default {
       const dependencyOrder = [
         "board_articles",
         "fetch_jobs",
+        "recommendation_jobs",
         "article_summaries",
         "articles",
         "item_keys",

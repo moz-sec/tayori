@@ -65,7 +65,7 @@ IDはUUID等の不透明文字列、日時はUTCのUnix時刻（秒）に統一�
 - テーブル: sources
   - 主な列・制約: id, kind=rss, normalized_url UNIQUE, title, folder_id, status(active/archived), interval_minutes,
     next_fetch_at, last_checked_at, last_success_at, etag, last_modified, error_code, error_count, generation,
-    recommendation_mode, auto_summary
+    recommendation_mode, auto_summary, ai_generation
   - 既存の `CHECK` 制約に加え、トリガーで `active` と `archived` 以外の状態を拒否する。
 
 - テーブル: item_keys
@@ -74,11 +74,16 @@ IDはUUID等の不透明文字列、日時はUTCのUnix時刻（秒）に統一�
 - テーブル: articles
   - 主な列・制約: id=item_keys.id, title, url, summary_text, published_at nullable, content_hash, read_at nullable, starred,
     read_later, first_seen_at, expires_at, updated_at, version, recommendation
-  - `recommendation` は未判定なら `NULL`、判定中は `processing`、掲載は `selected`、選外は `rejected`、失敗は `failed` とする。
+  - `recommendation` は判定が終わるまでは `NULL`、掲載は `selected`、選外は `rejected`、失敗は `failed` とする。
 
 - テーブル: fetch_jobs
   - 主な列・制約: id, source_id, generation, status(pending/sent/running/done/failed), lease_until, attempts, created_at,
     completed_at。稼働中ジョブは購読先ごとに1件
+
+- テーブル: recommendation_jobs
+  - 主な列・制約: id, source_id, ai_generation, article_ids, stage, owner, reserved_day, lease_until, dispatch_after
+  - `stage` は判定待ちなら `pending`、判定中は `running`、要約の予約待ちは `summary`。処理が完了したらジョブを削除する。
+  - `ai_generation` は購読URL、購読状態、掲載方法、自動要約の設定が変わったときに更新する。表示名やフォルダだけの変更では更新しない。
 
 - テーブル: daily_usage
   - 主な列・制約: day_utc PK, reserved_queue_ops, reserved_ai_neurons, new_articles, observed_rows_read, observed_rows_written。上限付き原子的加算

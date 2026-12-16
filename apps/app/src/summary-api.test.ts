@@ -68,7 +68,7 @@ describe("POST /articles/:id/summary", () => {
       db.sqlite.exec("UPDATE sources SET auto_summary = 'all'");
       const sendBatch = vi.fn();
       const auto = () =>
-        enqueueAutoSummaries({ DB: db.binding, JOBS: { sendBatch } }, "s", 1, ["a"], NOW);
+        enqueueAutoSummaries({ DB: db.binding, JOBS: { sendBatch } }, "s", 2, ["a"], NOW);
       if (first === "auto") await auto();
       if (first === "bulk") await post("a", "?onlyMissing=true");
       await post();

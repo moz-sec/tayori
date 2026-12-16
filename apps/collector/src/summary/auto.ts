@@ -17,9 +17,10 @@ export const AUTO_QUEUE_OPS =
 export async function enqueueAutoSummaries(
   env: { DB: D1Database; JOBS: Pick<Queue<QueueMessage>, "sendBatch"> },
   sourceId: string,
-  generation: number,
+  aiGeneration: number,
   ids: string[],
   now: number,
+  recommendationJobId?: string,
 ) {
   const day = new Date(now * 1000).toISOString().slice(0, 10);
   // D1 serializes this batch. changes() counts only the claims won in this transaction.
@@ -29,7 +30,8 @@ export async function enqueueAutoSummaries(
        SELECT a.id, 'queued', ? FROM json_each(?) incoming
        JOIN articles a ON a.id = incoming.value
        WHERE NOT EXISTS (SELECT 1 FROM article_summaries WHERE article_id = a.id)
-         AND EXISTS (SELECT 1 FROM sources WHERE id = ? AND generation = ?
+         AND (? IS NULL OR EXISTS (SELECT 1 FROM recommendation_jobs WHERE id = ? AND stage = 'summary'))
+         AND EXISTS (SELECT 1 FROM sources WHERE id = ? AND ai_generation = ?
                      AND status = 'active' AND (auto_summary = 'all'
                        OR (auto_summary = 'recommended' AND (recommendation_mode = 'all' OR a.recommendation = 'selected'))))
          AND NOT EXISTS (SELECT 1 FROM app_state WHERE key = 'ai_paused_until' AND CAST(value AS INTEGER) > ?)
@@ -42,8 +44,10 @@ export async function enqueueAutoSummaries(
     ).bind(
       now,
       JSON.stringify(ids),
+      recommendationJobId ?? null,
+      recommendationJobId ?? null,
       sourceId,
-      generation,
+      aiGeneration,
       now,
       AUTO_NEURONS,
       SUMMARY_NEURON_RESERVATION,
@@ -58,6 +62,14 @@ export async function enqueueAutoSummaries(
          reserved_ai_neurons = reserved_ai_neurons + excluded.reserved_ai_neurons,
          reserved_queue_ops = reserved_queue_ops + excluded.reserved_queue_ops`,
     ).bind(day, SUMMARY_NEURON_RESERVATION, SUMMARY_QUEUE_RESERVATION),
+    // Complete the handoff only if the reservation transaction commits (including quota skips).
+    ...(recommendationJobId
+      ? [
+          env.DB.prepare("DELETE FROM recommendation_jobs WHERE id = ? AND stage = 'summary'").bind(
+            recommendationJobId,
+          ),
+        ]
+      : []),
   ]);
   if (!claimed.results.length) return;
   const messages = claimed.results.map(({ article_id }): MessageSendRequest<QueueMessage> => ({

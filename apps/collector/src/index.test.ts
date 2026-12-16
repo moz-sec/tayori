@@ -253,13 +253,94 @@ describe("automatic summaries", () => {
     database.sqlite.exec("UPDATE app_state SET value='関心' WHERE key='interests'");
     await collect(2, "recommended");
     const [stale] = dispatched();
-    await collect(3, "recommended");
+    database.sqlite.exec(
+      "UPDATE sources SET recommendation_mode='all';UPDATE sources SET recommendation_mode='clef'",
+    );
     await deliver(stale);
+    await collect(3, "recommended");
     database.sqlite.exec("UPDATE daily_usage SET reserved_ai_neurons=4000");
     await deliver(dispatched()[1]);
     expect(env.AI.run).not.toHaveBeenCalled();
     expect(database.sqlite.prepare("SELECT count(*) AS n FROM articles").get()?.n).toBe(3);
     expect(database.sqlite.prepare("SELECT * FROM article_summaries").all()).toHaveLength(0);
+  });
+
+  function matchArticle() {
+    const run = vi.fn(async () => ({
+      answers: { item0: { type: "noul", noul: 1 } },
+      usage: { input_tokens: 100 },
+    }));
+    env.AI = { ...env.AI, run } as unknown as Ai;
+    return run;
+  }
+
+  it("resends failed decisions from the next tick and preserves a feed rename", async () => {
+    enableClef();
+    vi.mocked(env.JOBS.sendBatch).mockRejectedValueOnce(new Error("offline"));
+    await collect(1, "recommended");
+    expect(database.sqlite.prepare("SELECT status FROM fetch_jobs").get()?.status).toBe("done");
+    expect(database.sqlite.prepare("SELECT stage FROM recommendation_jobs").get()?.stage).toBe(
+      "pending",
+    );
+    database.sqlite.exec("UPDATE sources SET title='新しい名前',generation=generation+1");
+    await deliver({ schemaVersion: 1, type: "tick", scheduledAt: now });
+    const [original, retry] = dispatched();
+    expect(retry).toEqual(original);
+    const run = matchArticle();
+    await deliver(retry);
+    await deliver(original);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(dispatched().filter((m) => m.type === "summarize")).toHaveLength(1);
+    expect(database.sqlite.prepare("SELECT * FROM recommendation_jobs").all()).toHaveLength(0);
+  });
+
+  it("reclaims expired work and settles the original reservation exactly once", async () => {
+    enableClef();
+    await collect(1, "recommended");
+    const run = matchArticle();
+    const [job] = dispatched();
+    database.state.beforeQuery = (sql) => {
+      if (sql.includes("UPDATE articles SET recommendation")) throw new Error("D1 unavailable");
+    };
+    await expect(deliver(job)).rejects.toThrow("D1 unavailable");
+    database.state.beforeQuery = () => {};
+    const usage = () =>
+      database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n;
+    expect(usage()).toBe(1430);
+    await deliver(job, 2);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(usage()).toBe(1430);
+    now += HOUR;
+    await deliver({ schemaVersion: 1, type: "tick", scheduledAt: now });
+    expect(dispatched()[1]).toEqual(job);
+    await deliver(job);
+    await deliver(job);
+    expect(usage()).toBeCloseTo(137.1818);
+    expect(dispatched().filter((m) => m.type === "summarize")).toHaveLength(1);
+    expect(database.sqlite.prepare("SELECT * FROM recommendation_jobs").all()).toHaveLength(0);
+  });
+
+  it("retries a failed summary reservation without repeating selection or settlement", async () => {
+    enableClef();
+    await collect(1, "recommended");
+    const run = matchArticle();
+    const [job] = dispatched();
+    database.state.beforeQuery = (sql) => {
+      if (sql.includes("INSERT INTO article_summaries")) throw new Error("D1 unavailable");
+    };
+    await expect(deliver(job)).rejects.toThrow("D1 unavailable");
+    database.state.beforeQuery = () => {};
+    expect(database.sqlite.prepare("SELECT stage FROM recommendation_jobs").get()?.stage).toBe(
+      "summary",
+    );
+    await deliver(job, 2);
+    await deliver(job);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(dispatched().filter((m) => m.type === "summarize")).toHaveLength(1);
+    expect(
+      database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n,
+    ).toBeCloseTo(137.1818);
+    expect(database.sqlite.prepare("SELECT * FROM recommendation_jobs").all()).toHaveLength(0);
   });
 
   it("queues bounded decisions for a full feed independently of automatic summaries", async () => {

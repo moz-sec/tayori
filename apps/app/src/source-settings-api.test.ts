@@ -80,7 +80,7 @@ describe("subscription management API", () => {
     try {
       expect(await list("recommended")).toHaveLength(1);
       db.sqlite.exec("UPDATE sources SET recommendation_mode='clef'");
-      for (const status of [null, "processing", "failed", "rejected", "selected"]) {
+      for (const status of [null, "failed", "rejected", "selected"]) {
         db.sqlite.prepare("UPDATE articles SET recommendation=?").run(status);
         expect(await list("recommended")).toHaveLength(status === "selected" ? 1 : 0);
         expect(await list("all")).toHaveLength(1);
