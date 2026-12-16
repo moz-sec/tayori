@@ -1,3 +1,4 @@
+import { AUTO_SUMMARY_MODES, RECOMMENDATION_MODES } from "@tayori/shared";
 import { z, type OpenAPIHono } from "@hono/zod-openapi";
 
 type OpenAPIRegistry = OpenAPIHono["openAPIRegistry"];
@@ -19,6 +20,8 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
   });
   const SourceSchema = z.object({
     id: z.string(),
+    recommendationMode: z.enum(RECOMMENDATION_MODES),
+    autoSummary: z.enum(AUTO_SUMMARY_MODES),
     generation: z.number().int().min(1),
     folderId: z.string().nullable(),
     title: z.string(),
@@ -323,6 +326,16 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
       params: idParams,
       body: z.object({
         url: z.string().url().max(2048).optional(),
+        recommendationMode: z
+          .enum(RECOMMENDATION_MODES)
+          .optional()
+          .describe("おすすめ機能の提供開始までは設定の保存のみ。"),
+        autoSummary: z
+          .enum(AUTO_SUMMARY_MODES)
+          .optional()
+          .describe(
+            "all は新規収集した記事を日次上限まで要約します。recommended はおすすめの選出が確定するまで要約しません。",
+          ),
         expectedGeneration: z
           .number()
           .int()

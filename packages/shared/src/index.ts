@@ -16,6 +16,12 @@ export const SUMMARY_NEURON_RESERVATION = 135;
 /** A queued summary that no consumer picked up within this time is treated as lost. */
 export const SUMMARY_QUEUED_TIMEOUT_SECONDS = 3_600;
 
+export const SUMMARY_QUEUE_RESERVATION = 4;
+export const RECOMMENDATION_MODES = ["normal", "priority", "selective"] as const;
+export const AUTO_SUMMARY_MODES = ["off", "all", "recommended"] as const;
+export type RecommendationMode = (typeof RECOMMENDATION_MODES)[number];
+export type AutoSummaryMode = (typeof AUTO_SUMMARY_MODES)[number];
+
 export type FeedFormat = "rss" | "atom" | "unknown";
 
 export type QueueMessage =

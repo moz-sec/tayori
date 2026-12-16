@@ -51,6 +51,8 @@ export function SourceSettingsDialog({
   const [title, setTitle] = useState(source.title);
   const [url, setUrl] = useState(source.url);
   const [folderId, setFolderId] = useState(source.folderId ?? "");
+  const [recommendationMode, setRecommendationMode] = useState(source.recommendationMode);
+  const [autoSummary, setAutoSummary] = useState(source.autoSummary);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [archiveAccepted, setArchiveAccepted] = useState(false);
   const [error, setError] = useState("");
@@ -73,6 +75,8 @@ export function SourceSettingsDialog({
           : {
               method: "PATCH",
               body: JSON.stringify({
+                recommendationMode,
+                autoSummary,
                 expectedGeneration: source.generation,
                 ...(title.trim() !== source.title ? { title: title.trim() } : {}),
                 ...(url.trim() !== source.url ? { url: url.trim() } : {}),
@@ -185,6 +189,46 @@ export function SourceSettingsDialog({
                 ))}
               </select>
             </label>
+            <label className="form-control w-full">
+              <span className="label-text mb-1">おすすめの選び方</span>
+              <select
+                className="select select-bordered w-full"
+                name="recommendationMode"
+                value={recommendationMode}
+                aria-describedby="recommendation-help"
+                onChange={(event) =>
+                  setRecommendationMode(event.currentTarget.value as Source["recommendationMode"])
+                }
+              >
+                <option value="normal">通常（共通ルールに従う）</option>
+                <option value="priority">優先（全記事を候補にする）</option>
+                <option value="selective">選別（判定を通過した記事のみ）</option>
+              </select>
+            </label>
+            <p id="recommendation-help" className="text-base-content/70">
+              おすすめ機能は準備中です。今は設定だけ保存できます。
+            </p>
+            <label className="form-control w-full">
+              <span className="label-text mb-1">自動要約</span>
+              <select
+                className="select select-bordered w-full"
+                name="autoSummary"
+                value={autoSummary}
+                aria-describedby="auto-summary-help"
+                onChange={(event) =>
+                  setAutoSummary(event.currentTarget.value as Source["autoSummary"])
+                }
+              >
+                <option value="off">オフ</option>
+                <option value="all">新着記事すべて</option>
+                <option value="recommended">おすすめに選ばれた新着記事のみ</option>
+              </select>
+            </label>
+            <p id="auto-summary-help" className="text-base-content/70">
+              {autoSummary === "recommended"
+                ? "おすすめ機能の提供開始までは自動で要約しません。"
+                : "有効にすると、保存後に初めて収集した記事を1日の上限まで要約します。"}
+            </p>
             <button className="btn btn-primary" type="submit">
               {pending ? "処理中…" : "保存"}
             </button>

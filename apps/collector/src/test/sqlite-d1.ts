@@ -47,11 +47,18 @@ export function sqliteD1() {
         results: execute().all(...values) as T[],
         meta: meta(),
       }),
-      run: async <T>(): Promise<D1Result<T>> => ({
-        success: true,
-        results: [],
-        meta: meta(Number(execute().run(...values).changes)),
-      }),
+      run: async <T>(): Promise<D1Result<T>> => {
+        const statement = execute();
+        if (statement.columns().length) {
+          const results = statement.all(...values) as T[];
+          return { success: true, results, meta: meta(results.length) };
+        }
+        return {
+          success: true,
+          results: [],
+          meta: meta(Number(statement.run(...values).changes)),
+        };
+      },
     } as D1PreparedStatement;
   };
   const binding = {

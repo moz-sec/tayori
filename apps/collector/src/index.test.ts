@@ -109,6 +109,98 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("automatic summaries", () => {
+  async function collect(count: number, mode: string, first = 0) {
+    database.sqlite
+      .prepare(
+        "UPDATE sources SET auto_summary = ?, generation = generation + 1, next_fetch_at = 0",
+      )
+      .run(mode);
+    vi.stubGlobal("fetch", async () => new Response(feed(count, "Revision " + count, first)));
+    await deliver({ schemaVersion: 1, type: "tick", scheduledAt: now });
+    await drain();
+    now += HOUR;
+  }
+
+  it("only queues first insertions during all mode, preserving article state across edits", async () => {
+    source("auto");
+    await collect(1, "off");
+    await collect(2, "recommended");
+    expect(env.JOBS.sendBatch).not.toHaveBeenCalled();
+    await collect(3, "all");
+    const row = database.sqlite
+      .prepare("SELECT id, read_at, expires_at FROM articles WHERE title = 'Revision 3 2'")
+      .get()!;
+    expect(row).toMatchObject({ read_at: null, expires_at: (now - HOUR) / 1000 + 7 * 86400 });
+    expect(env.JOBS.sendBatch).toHaveBeenCalledWith([
+      {
+        body: {
+          schemaVersion: 1,
+          type: "summarize",
+          articleId: row.id,
+          requestedAt: (now - HOUR) / 1000,
+        },
+      },
+    ]);
+    database.sqlite.exec("UPDATE articles SET read_at = 123");
+    await collect(4, "off");
+    await collect(4, "all");
+    expect(env.JOBS.sendBatch).toHaveBeenCalledTimes(1);
+    expect(
+      database.sqlite.prepare("SELECT read_at, expires_at FROM articles WHERE id = ?").get(row.id),
+    ).toMatchObject({ read_at: 123, expires_at: row.expires_at });
+  });
+
+  it("bounds a full feed and leaves manual capacity without blocking later collection", async () => {
+    source("large");
+    await collect(200, "all");
+    database.sqlite.exec("UPDATE article_summaries SET status = 'done'");
+    await collect(1, "all", 200);
+    expect(database.sqlite.prepare("SELECT count(*) AS n FROM articles").get()?.n).toBe(201);
+    expect(database.sqlite.prepare("SELECT count(*) AS n FROM article_summaries").get()?.n).toBe(
+      29,
+    );
+    expect(
+      database.sqlite.prepare("SELECT reserved_ai_neurons FROM daily_usage").get()
+        ?.reserved_ai_neurons,
+    ).toBe(29 * 135);
+    expect(env.JOBS.sendBatch).toHaveBeenCalledTimes(1);
+    expect(database.state.maximumQueries).toBeLessThanOrEqual(50);
+    expect(database.state.maximumBinds).toBeLessThanOrEqual(100);
+  });
+
+  it.each([
+    "INSERT INTO app_state(key,value) VALUES ('ai_paused_until','2000000000')",
+    "INSERT INTO daily_usage(day_utc,reserved_ai_neurons) VALUES ('2026-10-18',4000)",
+    "INSERT INTO daily_usage(day_utc,reserved_queue_ops) VALUES ('2026-10-18',7900)",
+  ])("continues collecting when automatic dispatch is blocked by %s", async (sql) => {
+    source("limited");
+    database.sqlite.exec(sql);
+    await collect(3, "all");
+    expect(env.JOBS.sendBatch).not.toHaveBeenCalled();
+    expect(database.sqlite.prepare("SELECT count(*) AS n FROM articles").get()?.n).toBe(3);
+    expect(database.sqlite.prepare("SELECT count(*) AS n FROM article_summaries").get()?.n).toBe(0);
+  });
+
+  it("refunds failed sends without failing the feed", async () => {
+    source("failed");
+    vi.mocked(env.JOBS.sendBatch).mockRejectedValueOnce(new Error("offline"));
+    await collect(2, "all");
+    expect(database.sqlite.prepare("SELECT status FROM fetch_jobs").get()?.status).toBe("done");
+    expect(
+      database.sqlite.prepare("SELECT reserved_ai_neurons FROM daily_usage").get()
+        ?.reserved_ai_neurons,
+    ).toBe(0);
+    expect(
+      database.sqlite
+        .prepare(
+          "SELECT count(*) AS n FROM article_summaries WHERE error_code = 'QUEUE_SEND_FAILED'",
+        )
+        .get()?.n,
+    ).toBe(2);
+  });
+});
+
 describe("hourly RSS collection", () => {
   it("applies multi-hour intervals on stable boundaries, without polling every hourly tick", async () => {
     source("six-hour");
@@ -416,7 +508,7 @@ describe("hourly RSS collection", () => {
     await expect(deliver(job)).rejects.toThrow("Simulated D1 outage");
     expect(
       database.sqlite.prepare("SELECT COUNT(*) AS n FROM articles WHERE version = 2").get()?.n,
-    ).toBe(10);
+    ).toBe(13);
     expect(database.sqlite.prepare("SELECT etag FROM sources").get()?.etag).toBe("old-etag");
     database.state.beforeQuery = () => {};
     now += 2_000;
@@ -430,7 +522,7 @@ describe("hourly RSS collection", () => {
 
   it("rolls back a failed chunk and resumes after partial save without advancing validators", async () => {
     source("partial");
-    database.sqlite.exec("UPDATE sources SET etag = 'old-etag'");
+    database.sqlite.exec("UPDATE sources SET auto_summary = 'all', etag = 'old-etag'");
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response(feed(25), { headers: { ETag: "new-etag" } })),
@@ -443,8 +535,8 @@ describe("hourly RSS collection", () => {
         throw new Error("Simulated D1 outage");
     };
     await expect(deliver(job)).rejects.toThrow("Simulated D1 outage");
-    expect(database.sqlite.prepare("SELECT COUNT(*) AS n FROM articles").get()?.n).toBe(10);
-    expect(database.sqlite.prepare("SELECT COUNT(*) AS n FROM item_keys").get()?.n).toBe(10);
+    expect(database.sqlite.prepare("SELECT COUNT(*) AS n FROM articles").get()?.n).toBe(13);
+    expect(database.sqlite.prepare("SELECT COUNT(*) AS n FROM item_keys").get()?.n).toBe(13);
     expect(database.sqlite.prepare("SELECT etag FROM sources").get()?.etag).toBe("old-etag");
     database.state.beforeQuery = () => {};
     now += 2_000;
@@ -452,6 +544,11 @@ describe("hourly RSS collection", () => {
     expect(database.sqlite.prepare("SELECT COUNT(*) AS n FROM articles").get()?.n).toBe(25);
     expect(database.sqlite.prepare("SELECT COUNT(*) AS n FROM item_keys").get()?.n).toBe(25);
     expect(database.sqlite.prepare("SELECT etag FROM sources").get()?.etag).toBe("new-etag");
+    const messages = vi.mocked(env.JOBS.sendBatch).mock.calls.flatMap(([batch]) => [...batch]);
+    expect(messages).toHaveLength(25);
+    expect(
+      new Set(messages.map(({ body }) => body.type === "summarize" && body.articleId)).size,
+    ).toBe(25);
   });
 
   it("recovers more than one page of pending, expired sent, and expired running jobs", async () => {

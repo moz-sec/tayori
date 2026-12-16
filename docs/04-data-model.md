@@ -64,7 +64,8 @@ IDはUUID等の不透明文字列、日時はUTCのUnix時刻（秒）に統一�
 
 - テーブル: sources
   - 主な列・制約: id, kind=rss, normalized_url UNIQUE, title, folder_id, status(active/archived), interval_minutes,
-    next_fetch_at, last_checked_at, last_success_at, etag, last_modified, error_code, error_count, generation
+    next_fetch_at, last_checked_at, last_success_at, etag, last_modified, error_code, error_count, generation,
+    recommendation_mode, auto_summary
   - 既存の `CHECK` 制約に加え、トリガーで `active` と `archived` 以外の状態を拒否する。
 
 - テーブル: item_keys

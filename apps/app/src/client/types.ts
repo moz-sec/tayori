@@ -1,3 +1,5 @@
+import type { AutoSummaryMode, RecommendationMode } from "@tayori/shared";
+
 export type Scope = "all" | "unread" | "read-later" | "starred";
 
 export interface Folder {
@@ -11,6 +13,8 @@ export interface Folder {
 export interface Source {
   id: string;
   generation: number;
+  recommendationMode: RecommendationMode;
+  autoSummary: AutoSummaryMode;
   siteUrl?: string | null;
   folderId: string | null;
   title: string;

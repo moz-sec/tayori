@@ -103,7 +103,10 @@ Cookie認証の更新APIは同一Origin確認、JSON Content-Type、CSRF対策�
 
 ## 7. 記事のAI要約
 
-利用者が記事の要約を依頼すると、app Workerが `article_summaries` の状態を `queued` にして、Queueへ `summarize` を送る。collectorは状態を `running` にしてから、次の順に処理する。
+利用者が記事の要約を依頼すると、app Workerが `article_summaries` の状態を `queued` にして、Queueへ `summarize` を送る。自動要約では、collectorが新たに登録した記事のうち、まだ要約を依頼していない記事だけを対象にする。
+collectorは要約の依頼と利用枠の予約を同じトランザクションで記録し、予約できた記事の分だけQueueへ送る。
+
+どちらの場合も、collectorは状態を `running` にしてから、次の順に処理する。
 
 1. 記事のURLからHTMLを取得する。取得の制約はRSS取得と同じく、HTTP(S)の公開URLだけを対象とし、リダイレクトのたびに宛先を検査する。応答は2MBと10秒までとする。
 2. Readability（linkedom）で本文を抽出する。空白を整理した本文が200文字未満なら、本文がないものとして扱う。
@@ -115,6 +118,9 @@ app Workerで処理しない理由は、CPU時間にある。評価では、本�
 Workers Freeの10msに収まらなかった。要約の待ち時間も最大59秒あった（Issue #87）。画面は要約の状態を数秒おきに取得して、完了を確かめる。
 
 Workers AIの消費は `daily_usage.reserved_ai_neurons` で管理し、1日8,000 Neuronsまでとする。依頼時に1件あたりの最悪値135 Neuronsを予約し、完了時に実際の消費量で精算する。
+手動要約の枠を残すため、自動要約は、手動・一括分を含む当日（UTC）の消費量と予約量の合計が今回の予約で4,000 Neuronsを超えない範囲で受け付ける。
+Queueの操作枠も手動要約30件分を残す。上限を超えて見送った記事は翌日に繰り越さない。
+
 上限エラー（3036）を受けたら、次の00:00 UTCまで新しい依頼を断る。tickは、リースが切れた `running` と、1時間以上処理されない `queued` を `failed / TIMEOUT` にする。
 この処理はその時刻のラウンドとして動き、Queue操作の予約に成功したtickでだけ実行する。条件を満たさない回は、次に条件を満たすtickまで状態が残る。
 `queued` のまま失効した要約はAIを呼んでいないので、予約したNeuronsをトリガーで返す。失効した要約はtickを待たずに再依頼できる。

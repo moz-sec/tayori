@@ -19,6 +19,34 @@ function database() {
 const headers = { "Content-Type": "application/json", Origin: "http://localhost" };
 
 describe("subscription management API", () => {
+  it("persists independent preferences, rejects unknown modes and never queues existing articles", async () => {
+    const db = database();
+    const env = { DB: db.binding } as Env;
+    const path = "http://localhost/api/v1/sources";
+    const list = async () => (await (await api.request(path, {}, env)).json()).data[0];
+    const patch = (body: Record<string, unknown>) =>
+      api.request(path + "/source", { method: "PATCH", headers, body: JSON.stringify(body) }, env);
+    try {
+      expect(await list()).toMatchObject({ recommendationMode: "normal", autoSummary: "off" });
+      expect((await patch({ recommendationMode: "priority" })).status).toBe(200);
+      expect(await list()).toMatchObject({ recommendationMode: "priority", autoSummary: "off" });
+      expect((await patch({ autoSummary: "all" })).status).toBe(200);
+      expect(await list()).toMatchObject({ recommendationMode: "priority", autoSummary: "all" });
+      expect(
+        (await patch({ autoSummary: "recommended", recommendationMode: "selective" })).status,
+      ).toBe(200);
+      expect((await patch({ autoSummary: null })).status).toBe(400);
+      expect((await patch({ recommendationMode: "unknown" })).status).toBe(400);
+      expect(await list()).toMatchObject({
+        recommendationMode: "selective",
+        autoSummary: "recommended",
+      });
+      expect(db.sqlite.prepare("SELECT * FROM article_summaries").all()).toEqual([]);
+    } finally {
+      db.sqlite.close();
+    }
+  });
+
   it("renames and moves a feed, including back to unclassified, without changing its URL or articles", async () => {
     const db = database();
     try {

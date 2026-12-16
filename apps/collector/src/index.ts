@@ -1,4 +1,5 @@
-import type { QueueMessage } from "@tayori/shared";
+import { enqueueAutoSummaries } from "./summary/auto";
+import type { AutoSummaryMode, QueueMessage } from "@tayori/shared";
 import { classifyD1QuotaError } from "@tayori/shared/d1-errors";
 import { dispatchFetchJob } from "@tayori/shared/fetch-jobs";
 import { loadCollectionSchedule, nextCollectionAt } from "@tayori/shared/collection-schedule";
@@ -22,6 +23,7 @@ const FETCH_BATCH_LIMIT = 10;
 interface SourceRow {
   id: string;
   normalized_url: string;
+  auto_summary: AutoSummaryMode;
   title: string;
   title_is_custom: number;
   interval_minutes: number;
@@ -273,7 +275,7 @@ async function processFetch(env: Env, jobId: string, allowRunningRetry: boolean)
     const parsed = await parseFeed(xml, source.normalized_url);
     if (parsed.articles.length > MAX_ARTICLES_PER_FEED)
       throw new FeedParseError("Feed contains too many entries.");
-    await storeArticles(env.DB, source, parsed.articles, now, job.generation);
+    await collectArticles(env, source, parsed.articles, now);
     const siteUrl = readSiteUrl(xml, source.normalized_url);
     const newEtag = response.headers.get("etag");
     const newLastModified = response.headers.get("last-modified");
@@ -399,14 +401,47 @@ async function readLimitedText(response: Response): Promise<string> {
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
 }
 
+/** Dispatch even if a later chunk fails. A retry won't see committed keys as new. */
+async function collectArticles(
+  env: Env,
+  source: SourceRow,
+  articles: Awaited<ReturnType<typeof parseFeed>>["articles"],
+  now: number,
+) {
+  const newIds: string[] = [];
+  try {
+    await storeArticles(env.DB, source, articles, now, newIds);
+  } finally {
+    if (source.auto_summary === "all" && newIds.length) {
+      try {
+        await enqueueAutoSummaries(
+          env,
+          source.id,
+          source.generation,
+          newIds,
+          Math.floor(Date.now() / 1000),
+        );
+      } catch {
+        // Keep summary failures independent of feed collection and retries.
+        console.error({
+          event: "auto_summary_dispatch",
+          outcome: "failed",
+          errorCode: "RESERVATION_FAILED",
+        });
+      }
+    }
+  }
+}
+
 /** Inserts new entries and updates changed content while preserving reading state and retention. */
 async function storeArticles(
   db: D1Database,
   source: SourceRow,
   articles: Awaited<ReturnType<typeof parseFeed>>["articles"],
   now: number,
-  generation: number,
+  newIds: string[],
 ): Promise<void> {
+  const { generation } = source;
   const incoming = new Map<string, Awaited<ReturnType<typeof parseFeed>>["articles"][number]>();
   for (const article of articles) {
     const keyHash = await sha256(`${source.id}\0${article.keyKind}\0${article.keyValue}`);
@@ -433,18 +468,18 @@ async function storeArticles(
     }
   }
 
-  // Ten entries use <=76 binds per statement and <=47 D1 queries for a 200-entry feed.
+  // 13 entries use 97 binds and leave room for summary dispatch within 50 queries.
   const changed = [...incoming.entries()];
-  for (let offset = 0; offset < changed.length; offset += 10) {
-    const chunk = changed.slice(offset, offset + 10);
-    await db.batch([
+  for (let offset = 0; offset < changed.length; offset += 13) {
+    const chunk = changed.slice(offset, offset + 13);
+    const [inserted] = await db.batch<{ id: string }>([
       db
         .prepare(
           `WITH incoming(id) AS (VALUES ${chunk.map(() => "(?)").join(",")})
          INSERT INTO item_keys(id, source_id, key_hash, first_seen_at)
          SELECT id, ?, id, ? FROM incoming
          WHERE EXISTS (SELECT 1 FROM sources WHERE id = ? AND generation = ? AND status = 'active')
-         ON CONFLICT(source_id, key_hash) DO NOTHING`,
+         ON CONFLICT(source_id, key_hash) DO NOTHING RETURNING id`,
         )
         .bind(...chunk.map(([hash]) => hash), source.id, now, source.id, generation),
       db
@@ -483,6 +518,7 @@ async function storeArticles(
           generation,
         ),
     ]);
+    newIds.push(...inserted.results.map((row) => row.id));
   }
 }
 

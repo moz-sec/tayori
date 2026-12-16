@@ -6,6 +6,7 @@ import {
   SUMMARY_NEURON_RESERVATION,
   type QueueMessage,
 } from "@tayori/shared";
+import { enqueueAutoSummaries } from "../../collector/src/summary/auto";
 import { api } from "./api";
 import { sqliteD1 } from "../../collector/src/test/sqlite-d1";
 
@@ -61,6 +62,27 @@ afterEach(() => {
 });
 
 describe("POST /articles/:id/summary", () => {
+  it.each(["auto", "manual", "bulk"])(
+    "shares one claim with %s first and reuses completed summaries",
+    async (first) => {
+      db.sqlite.exec("UPDATE sources SET auto_summary = 'all'");
+      const sendBatch = vi.fn();
+      const auto = () =>
+        enqueueAutoSummaries({ DB: db.binding, JOBS: { sendBatch } }, "s", 1, ["a"], NOW);
+      if (first === "auto") await auto();
+      if (first === "bulk") await post("a", "?onlyMissing=true");
+      await post();
+      await auto();
+      await post("a", "?onlyMissing=true");
+      db.sqlite.exec("UPDATE article_summaries SET status = 'done', summary = '保存済み'");
+      await auto();
+      await post("a", "?onlyMissing=true");
+      expect(row()).toMatchObject({ status: "done", summary: "保存済み" });
+      expect(sent.length + sendBatch.mock.calls.length).toBe(1);
+      expect(usage()).toEqual({ q: 4, n: SUMMARY_NEURON_RESERVATION });
+    },
+  );
+
   it("queues a new summary, reserves Queue and AI budget, and sends one message", async () => {
     const response = await post();
     expect(response.status).toBe(202);

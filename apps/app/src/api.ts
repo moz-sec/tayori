@@ -1,6 +1,11 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { swaggerUI } from "@hono/swagger-ui";
 import {
+  AUTO_SUMMARY_MODES,
+  RECOMMENDATION_MODES,
+  SUMMARY_QUEUE_RESERVATION,
+  type AutoSummaryMode,
+  type RecommendationMode,
   DEFAULT_RETENTION_DAYS,
   MAX_AI_NEURONS_PER_DAY,
   MAX_QUEUE_OPERATIONS_PER_DAY,
@@ -38,6 +43,8 @@ type SourceRow = {
   folder_id: string | null;
   title: string;
   title_is_custom: number;
+  recommendation_mode: RecommendationMode;
+  auto_summary: AutoSummaryMode;
   site_url: string | null;
   normalized_url: string;
   status: "active" | "archived";
@@ -83,9 +90,6 @@ type SummaryRow = {
   lease_until: number | null;
   article_hash: string | null;
 };
-
-/** Queue operations reserved per summary request (send plus delivery), as for fetch jobs. */
-const SUMMARY_QUEUE_RESERVATION = 4;
 
 class ApiError extends Error {
   constructor(
@@ -288,7 +292,7 @@ api.get("/sources", async (c) => {
        WHERE a.read_at IS NULL AND (a.expires_at > ? OR a.starred = 1 OR a.read_later = 1)
        GROUP BY k.source_id
      )
-     SELECT s.id, s.generation, s.folder_id, s.title, s.site_url, s.normalized_url, s.status, s.interval_minutes,
+     SELECT s.id, s.generation, s.recommendation_mode, s.auto_summary, s.folder_id, s.title, s.site_url, s.normalized_url, s.status, s.interval_minutes,
        s.next_fetch_at, s.last_checked_at, s.last_success_at, s.last_error_code, s.consecutive_failures,
        COALESCE(u.unread_count, 0) AS unread_count
      FROM sources s LEFT JOIN unread u ON u.source_id = s.id
@@ -358,6 +362,13 @@ api.patch("/sources/:id", async (c) => {
   if (body.status !== undefined) throw new ApiError(400, "INVALID_SOURCE_STATUS");
   if (current.status === "archived") throw new ApiError(400, "USE_ARCHIVE_ENDPOINT");
   const title = body.title === undefined ? current.title : readName(body.title);
+  const recommendationMode =
+    body.recommendationMode === undefined ? current.recommendation_mode : body.recommendationMode;
+  const autoSummary = body.autoSummary === undefined ? current.auto_summary : body.autoSummary;
+  if (!RECOMMENDATION_MODES.some((mode) => mode === recommendationMode))
+    throw new ApiError(400, "INVALID_RECOMMENDATION_MODE");
+  if (!AUTO_SUMMARY_MODES.some((mode) => mode === autoSummary))
+    throw new ApiError(400, "INVALID_AUTO_SUMMARY");
   const titleIsCustom = body.title === undefined ? current.title_is_custom : 1;
   const url = body.url === undefined ? current.normalized_url : readFeedUrl(body.url);
   if (url !== current.normalized_url) {
@@ -370,7 +381,7 @@ api.patch("/sources/:id", async (c) => {
       const [updated] = await c.env.DB.batch([
         c.env.DB.prepare(
           `UPDATE sources SET folder_id = ?, status = ?, title = ?, title_is_custom = ?,
-             normalized_url = ?, generation = generation + 1, etag = NULL, last_modified = NULL,
+             recommendation_mode = ?, auto_summary = ?, normalized_url = ?, generation = generation + 1, etag = NULL, last_modified = NULL,
              site_url = NULL, last_checked_at = NULL, last_success_at = NULL,
              consecutive_failures = 0, last_error_code = NULL, last_error_at = NULL,
              retry_not_before = NULL, next_fetch_at = ? WHERE id = ? AND generation = ?
@@ -380,6 +391,8 @@ api.patch("/sources/:id", async (c) => {
           current.status,
           title,
           titleIsCustom,
+          recommendationMode,
+          autoSummary,
           url,
           nextFetchAt,
           id,
@@ -400,9 +413,18 @@ api.patch("/sources/:id", async (c) => {
     await enqueueInitialFetch(c.env.DB, c.env.JOBS, id, current.generation + 1);
   } else {
     const updated = await c.env.DB.prepare(
-      "UPDATE sources SET folder_id = ?, status = ?, title = ?, title_is_custom = ?, generation = generation + 1 WHERE id = ? AND generation = ?",
+      "UPDATE sources SET folder_id = ?, status = ?, title = ?, title_is_custom = ?, recommendation_mode = ?, auto_summary = ?, generation = generation + 1 WHERE id = ? AND generation = ?",
     )
-      .bind(folderId, current.status, title, titleIsCustom, id, expectedGeneration)
+      .bind(
+        folderId,
+        current.status,
+        title,
+        titleIsCustom,
+        recommendationMode,
+        autoSummary,
+        id,
+        expectedGeneration,
+      )
       .run();
     if (!updated.meta.changes) throw new ApiError(409, "SOURCE_VERSION_CONFLICT");
   }
@@ -662,7 +684,7 @@ api.post("/articles/:id/summary", async (c) => {
           OR (article_summaries.status = 'queued' AND article_summaries.requested_at <= ?))
        RETURNING article_id`,
     )
-    .bind(id, now, Number(onlyMissing), now, now - SUMMARY_QUEUED_TIMEOUT_SECONDS)
+    .bind(id, now, Number(onlyMissing || !current), now, now - SUMMARY_QUEUED_TIMEOUT_SECONDS)
     .first<{ article_id: string }>();
   if (!claimed) {
     await releaseSummaryBudget(db, day).run();
@@ -964,6 +986,8 @@ function sourceDto(row: SourceRow) {
   return {
     id: row.id,
     generation: row.generation,
+    recommendationMode: row.recommendation_mode,
+    autoSummary: row.auto_summary,
     folderId: row.folder_id,
     title: row.title,
     siteUrl: row.site_url,

@@ -105,6 +105,8 @@ test("購読の登録・編集・移動・確認付き解除と既存記事の�
   await dialog
     .getByLabel("RSS / Atom URL", { exact: true })
     .fill("https://tayori.invalid/changed.xml");
+  await dialog.getByLabel("おすすめの選び方").selectOption("priority");
+  await dialog.getByLabel("自動要約").selectOption("all");
   await dialog.getByRole("combobox", { name: "所属フォルダ", exact: true }).selectOption("other");
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await expect(dialog).not.toBeVisible();
@@ -113,6 +115,8 @@ test("購読の登録・編集・移動・確認付き解除と既存記事の�
   await expect(settings).toBeVisible();
   await settings.click();
   const edited = page.getByRole("dialog", { name: "編集済み購読", exact: true });
+  await expect(edited.getByLabel("おすすめの選び方")).toHaveValue("priority");
+  await expect(edited.getByLabel("自動要約")).toHaveValue("all");
   await expect(edited.getByRole("combobox", { name: "所属フォルダ", exact: true })).toHaveValue(
     "other",
   );

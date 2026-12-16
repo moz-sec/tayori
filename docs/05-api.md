@@ -38,7 +38,7 @@
   - 成功: 201（初回取得は非同期）
 
 - Method / Path: PATCH /sources/:id
-  - 入力・役割: url, folderId, title, expectedGeneration（url指定時は必須）
+  - 入力・役割: url, folderId, title, recommendationMode, autoSummary, expectedGeneration（url指定時は必須）
   - 成功: 200
 
 - Method / Path: DELETE /sources/:id
@@ -175,7 +175,11 @@
 
 ## 購読先の更新
 
-`PATCH /sources/:id` は表示名、所属フォルダとRSS / Atom URLを更新する。URLは登録時と同じHTTP/HTTPS・公開先URLの検証と正規化を行い、別の購読先と正規化後のURLが重複する場合は
+`PATCH /sources/:id` は表示名、所属フォルダ、RSS / Atom URL、おすすめの選び方、自動要約の対象を更新する。
+`recommendationMode` は `normal`（初期値）、`priority`、`selective` から、`autoSummary` は `off`（初期値）、`all`、`recommended` から選ぶ。
+省略した設定は変わらない。おすすめ機能の提供開始までは、`autoSummary` が `all` の場合だけ新着記事を自動で要約する。
+
+URLは登録時と同じHTTP/HTTPS・公開先URLの検証と正規化を行い、別の購読先と正規化後のURLが重複する場合は
 `409 SOURCE_ALREADY_EXISTS` を返して変更しない。
 
 購読先の一覧・登録・更新のレスポンスには設定の版 `generation` を含む。URLを含むPATCHでは、編集開始時に取得した版を `expectedGeneration` として指定する。不指定は
