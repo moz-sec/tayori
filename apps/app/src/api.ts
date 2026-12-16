@@ -386,10 +386,18 @@ api.patch("/sources/:id", async (c) => {
   const title = body.title === undefined ? current.title : readName(body.title);
   const recommendationMode =
     body.recommendationMode === undefined ? current.recommendation_mode : body.recommendationMode;
-  const autoSummary = body.autoSummary === undefined ? current.auto_summary : body.autoSummary;
+  const autoSummary =
+    body.autoSummary === undefined
+      ? recommendationMode === "clef"
+        ? current.auto_summary
+        : "off"
+      : body.autoSummary;
   if (!RECOMMENDATION_MODES.some((mode) => mode === recommendationMode))
     throw new ApiError(400, "INVALID_RECOMMENDATION_MODE");
-  if (!AUTO_SUMMARY_MODES.some((mode) => mode === autoSummary))
+  if (
+    !AUTO_SUMMARY_MODES.some((mode) => mode === autoSummary) ||
+    (recommendationMode !== "clef" && autoSummary !== "off")
+  )
     throw new ApiError(400, "INVALID_AUTO_SUMMARY");
   const titleIsCustom = body.title === undefined ? current.title_is_custom : 1;
   const url = body.url === undefined ? current.normalized_url : readFeedUrl(body.url);

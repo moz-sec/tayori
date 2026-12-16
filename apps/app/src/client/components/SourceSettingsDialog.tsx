@@ -196,9 +196,11 @@ export function SourceSettingsDialog({
                 name="recommendationMode"
                 value={recommendationMode}
                 aria-describedby="recommendation-help"
-                onChange={(event) =>
-                  setRecommendationMode(event.currentTarget.value as Source["recommendationMode"])
-                }
+                onChange={(event) => {
+                  const mode = event.currentTarget.value as Source["recommendationMode"];
+                  setRecommendationMode(mode);
+                  if (mode !== "clef") setAutoSummary("off");
+                }}
               >
                 <option value="all">すべて掲載</option>
                 <option value="clef">Clefで選別</option>
@@ -209,25 +211,20 @@ export function SourceSettingsDialog({
                 ? "「設定」の「関心事項」をもとに新着記事を選別します。未入力の場合は選別しません。選ばれなかった記事も「すべての記事」で読めます。"
                 : "この購読先のすべての記事を「おすすめ」にも表示します。"}
             </p>
-            <label className="form-control w-full">
-              <span className="label-text mb-1">自動要約</span>
-              <select
-                className="select select-bordered w-full"
-                name="autoSummary"
-                value={autoSummary}
-                aria-describedby="auto-summary-help"
-                onChange={(event) =>
-                  setAutoSummary(event.currentTarget.value as Source["autoSummary"])
-                }
-              >
-                <option value="off">オフ</option>
-                <option value="all">新着記事すべて</option>
-                <option value="recommended">おすすめに掲載された記事のみ</option>
-              </select>
-            </label>
-            <p id="auto-summary-help" className="text-base-content/70">
-              有効にすると、保存後に初めて収集した記事を1日の上限まで要約します。
-            </p>
+            {recommendationMode === "clef" && (
+              <label className="flex items-start gap-2">
+                <input
+                  className="checkbox checkbox-sm mt-0.5"
+                  type="checkbox"
+                  name="autoSummary"
+                  checked={autoSummary === "recommended"}
+                  onChange={(event) =>
+                    setAutoSummary(event.currentTarget.checked ? "recommended" : "off")
+                  }
+                />
+                <span>Clefが選んだ新着記事を自動要約する</span>
+              </label>
+            )}
             <button className="btn btn-primary" type="submit">
               {pending ? "処理中…" : "保存"}
             </button>

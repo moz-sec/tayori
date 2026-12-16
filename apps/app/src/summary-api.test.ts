@@ -62,13 +62,27 @@ afterEach(() => {
 });
 
 describe("POST /articles/:id/summary", () => {
+  it.each(["rejected", "failed", null])(
+    "allows manual summaries for articles with decision %s",
+    async (decision) => {
+      db.sqlite.exec("UPDATE sources SET recommendation_mode='clef', auto_summary='recommended'");
+      db.sqlite.prepare("UPDATE articles SET recommendation=?").run(decision);
+      expect((await post("a", "?onlyMissing=true")).status).toBe(202);
+      expect(sent).toHaveLength(1);
+    },
+  );
+
   it.each(["auto", "manual", "bulk"])(
     "shares one claim with %s first and reuses completed summaries",
     async (first) => {
-      db.sqlite.exec("UPDATE sources SET auto_summary = 'all'");
+      db.sqlite.exec(`
+        UPDATE sources SET recommendation_mode='clef', auto_summary='recommended';
+        UPDATE articles SET recommendation='selected';
+        INSERT INTO recommendation_jobs(id,source_id,ai_generation,article_ids,stage,lease_until,dispatch_after)
+          SELECT 'job',id,ai_generation,'["a"]','summary',0,0 FROM sources;
+      `);
       const sendBatch = vi.fn();
-      const auto = () =>
-        enqueueAutoSummaries({ DB: db.binding, JOBS: { sendBatch } }, "s", 2, ["a"], NOW);
+      const auto = () => enqueueAutoSummaries({ DB: db.binding, JOBS: { sendBatch } }, "job", NOW);
       if (first === "auto") await auto();
       if (first === "bulk") await post("a", "?onlyMissing=true");
       await post();

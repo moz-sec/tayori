@@ -30,16 +30,19 @@ describe("subscription management API", () => {
       expect(await list()).toMatchObject({ recommendationMode: "all", autoSummary: "off" });
       expect((await patch({ recommendationMode: "clef" })).status).toBe(200);
       expect(await list()).toMatchObject({ recommendationMode: "clef", autoSummary: "off" });
-      expect((await patch({ autoSummary: "all" })).status).toBe(200);
-      expect(await list()).toMatchObject({ recommendationMode: "clef", autoSummary: "all" });
-      expect((await patch({ autoSummary: "recommended", recommendationMode: "all" })).status).toBe(
-        200,
-      );
+      expect((await patch({ autoSummary: "all" })).status).toBe(400);
+      expect((await patch({ autoSummary: "recommended" })).status).toBe(200);
+      expect(await list()).toMatchObject({
+        recommendationMode: "clef",
+        autoSummary: "recommended",
+      });
+      expect((await patch({ recommendationMode: "all" })).status).toBe(200);
+      expect((await patch({ autoSummary: "recommended" })).status).toBe(400);
       expect((await patch({ autoSummary: null })).status).toBe(400);
       expect((await patch({ recommendationMode: "unknown" })).status).toBe(400);
       expect(await list()).toMatchObject({
         recommendationMode: "all",
-        autoSummary: "recommended",
+        autoSummary: "off",
       });
       expect(db.sqlite.prepare("SELECT * FROM article_summaries").all()).toEqual([]);
     } finally {

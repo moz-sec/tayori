@@ -349,7 +349,7 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
           .enum(AUTO_SUMMARY_MODES)
           .optional()
           .describe(
-            "all は新規収集した記事を日次上限まで要約します。recommended はおすすめの選出が確定するまで要約しません。",
+            "recommended はClefが選んだ新着記事だけを自動要約します。すべて掲載の場合はoffのみ指定できます。",
           ),
         expectedGeneration: z
           .number()

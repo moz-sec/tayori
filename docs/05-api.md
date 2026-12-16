@@ -180,8 +180,9 @@
 ## 購読先の更新
 
 `PATCH /sources/:id` は表示名、所属フォルダ、RSS / Atom URL、おすすめへの掲載、自動要約の対象を更新する。
-`recommendationMode` は `all`（すべて掲載、初期値）、`clef`（Clefで選別） から、`autoSummary` は `off`（初期値）、`all`、`recommended` から選ぶ。
-省略した設定は変わらない。`recommended` はおすすめに掲載された新着記事だけを要約する。
+`recommendationMode` は `all`（すべて掲載、初期値）か `clef`（Clefで選別）、`autoSummary` は `off`（初期値）か `recommended` を指定する。
+`recommended` は `clef` の場合だけ指定でき、Clefが選んだ新着記事だけを自動で要約する。
+掲載方法を `all` に変更すると自動要約は `off` に戻る。それ以外の省略した設定は変わらない。
 
 URLは登録時と同じHTTP/HTTPS・公開先URLの検証と正規化を行い、別の購読先と正規化後のURLが重複する場合は
 `409 SOURCE_ALREADY_EXISTS` を返して変更しない。

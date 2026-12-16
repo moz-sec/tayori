@@ -1,6 +1,5 @@
-import { enqueueAutoSummaries } from "./summary/auto";
 import { enqueueRecommendations, processRecommendation, recoverRecommendations } from "./recommend";
-import type { AutoSummaryMode, RecommendationMode, QueueMessage } from "@tayori/shared";
+import type { RecommendationMode, QueueMessage } from "@tayori/shared";
 import { classifyD1QuotaError } from "@tayori/shared/d1-errors";
 import { dispatchFetchJob } from "@tayori/shared/fetch-jobs";
 import { loadCollectionSchedule, nextCollectionAt } from "@tayori/shared/collection-schedule";
@@ -24,7 +23,6 @@ const FETCH_BATCH_LIMIT = 10;
 interface SourceRow {
   id: string;
   normalized_url: string;
-  auto_summary: AutoSummaryMode;
   ai_generation: number;
   recommendation_mode: RecommendationMode;
   title: string;
@@ -429,28 +427,6 @@ async function collectArticles(
         );
       } catch {
         console.error({ event: "recommendation_dispatch", outcome: "failed" });
-      }
-    }
-    if (
-      newIds.length &&
-      (source.auto_summary === "all" ||
-        (source.auto_summary === "recommended" && source.recommendation_mode === "all"))
-    ) {
-      try {
-        await enqueueAutoSummaries(
-          env,
-          source.id,
-          source.ai_generation,
-          newIds,
-          Math.floor(Date.now() / 1000),
-        );
-      } catch {
-        // Keep summary failures independent of feed collection and retries.
-        console.error({
-          event: "auto_summary_dispatch",
-          outcome: "failed",
-          errorCode: "RESERVATION_FAILED",
-        });
       }
     }
   }

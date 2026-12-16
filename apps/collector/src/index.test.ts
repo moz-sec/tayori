@@ -122,33 +122,26 @@ describe("automatic summaries", () => {
     now += HOUR;
   }
 
-  it("only queues first insertions during all mode, preserving article state across edits", async () => {
-    source("auto");
+  it("does not backfill when auto summaries are enabled or article content changes", async () => {
+    enableClef();
+    matchArticle();
     await collect(1, "off");
-    await collect(2, "off");
-    expect(env.JOBS.sendBatch).not.toHaveBeenCalled();
-    await collect(3, "all");
-    const row = database.sqlite
-      .prepare("SELECT id, read_at, expires_at FROM articles WHERE title = 'Revision 3 2'")
-      .get()!;
-    expect(row).toMatchObject({ read_at: null, expires_at: (now - HOUR) / 1000 + 7 * 86400 });
-    expect(env.JOBS.sendBatch).toHaveBeenCalledWith([
-      {
-        body: {
-          schemaVersion: 1,
-          type: "summarize",
-          articleId: row.id,
-          requestedAt: (now - HOUR) / 1000,
-        },
-      },
+    await deliver(dispatched()[0]);
+    expect(dispatched().map((m) => m.type)).toEqual(["recommend"]);
+    database.sqlite.exec("UPDATE articles SET read_at=123");
+    await collect(2, "recommended");
+    await deliver(dispatched()[1]);
+    const articles = database.sqlite
+      .prepare(
+        "SELECT a.read_at, a.recommendation, sm.status FROM articles a LEFT JOIN article_summaries sm ON sm.article_id=a.id ORDER BY a.title",
+      )
+      .all();
+    expect(articles).toEqual([
+      { read_at: 123, recommendation: "selected", status: null },
+      { read_at: null, recommendation: "selected", status: "queued" },
     ]);
-    database.sqlite.exec("UPDATE articles SET read_at = 123");
-    await collect(4, "off");
-    await collect(4, "all");
-    expect(env.JOBS.sendBatch).toHaveBeenCalledTimes(1);
-    expect(
-      database.sqlite.prepare("SELECT read_at, expires_at FROM articles WHERE id = ?").get(row.id),
-    ).toMatchObject({ read_at: 123, expires_at: row.expires_at });
+    await collect(2, "off");
+    expect(dispatched().filter((m) => m.type === "summarize")).toHaveLength(1);
   });
 
   function enableClef() {
@@ -165,11 +158,15 @@ describe("automatic summaries", () => {
       .mock.calls.flatMap(([batch]) => Array.from(batch, (message) => message.body));
   }
 
-  it("summarizes all new articles for recommended-only when the source includes everything", async () => {
+  it("never auto-summarizes an unfiltered source", async () => {
     source("all");
-    await collect(2, "recommended");
-    expect(dispatched().map((m) => m.type)).toEqual(["summarize", "summarize"]);
+    await collect(2, "off");
+    expect(dispatched()).toHaveLength(0);
     expect(env.AI.run).not.toHaveBeenCalled();
+    expect(database.sqlite.prepare("SELECT COUNT(*) AS n FROM articles").get()?.n).toBe(2);
+    expect(() => database.sqlite.exec("UPDATE sources SET auto_summary='recommended'")).toThrow(
+      "INVALID_AUTO_SUMMARY",
+    );
   });
 
   it("classifies new articles once using shared interests and only summarizes confirmed matches", async () => {
@@ -254,7 +251,7 @@ describe("automatic summaries", () => {
     await collect(2, "recommended");
     const [stale] = dispatched();
     database.sqlite.exec(
-      "UPDATE sources SET recommendation_mode='all';UPDATE sources SET recommendation_mode='clef'",
+      "UPDATE sources SET recommendation_mode='all',auto_summary='off';UPDATE sources SET recommendation_mode='clef'",
     );
     await deliver(stale);
     await collect(3, "recommended");
@@ -343,28 +340,27 @@ describe("automatic summaries", () => {
     expect(database.sqlite.prepare("SELECT * FROM recommendation_jobs").all()).toHaveLength(0);
   });
 
-  it("queues bounded decisions for a full feed independently of automatic summaries", async () => {
+  it("waits for Clef before summarizing, preserving manual capacity on a full feed", async () => {
     enableClef();
-    await collect(200, "all");
-    expect(dispatched().filter((m) => m.type === "recommend")).toHaveLength(25);
-    expect(dispatched().filter((m) => m.type === "summarize")).toHaveLength(29);
-    expect(database.state.maximumQueries).toBeLessThanOrEqual(50);
-  });
-
-  it("bounds a full feed and leaves manual capacity without blocking later collection", async () => {
-    source("large");
-    await collect(200, "all");
-    database.sqlite.exec("UPDATE article_summaries SET status = 'done'");
-    await collect(1, "all", 200);
-    expect(database.sqlite.prepare("SELECT count(*) AS n FROM articles").get()?.n).toBe(201);
-    expect(database.sqlite.prepare("SELECT count(*) AS n FROM article_summaries").get()?.n).toBe(
-      29,
-    );
+    await collect(200, "recommended");
+    const jobs = dispatched();
+    expect(jobs).toHaveLength(25);
+    expect(jobs.every((job) => job.type === "recommend")).toBe(true);
+    const run = vi.fn(async () => ({
+      answers: Object.fromEntries(
+        Array.from({ length: 8 }, (_, i) => ["item" + i, { type: "noul", noul: 1 }]),
+      ),
+      usage: { input_tokens: 100 },
+    }));
+    env.AI = { ...env.AI, run } as unknown as Ai;
+    for (const job of jobs) await deliver(job);
+    const count = database.sqlite.prepare("SELECT COUNT(*) AS n FROM article_summaries").get()?.n;
+    expect(count).toBeGreaterThan(0);
+    expect(count).toBeLessThanOrEqual(29);
     expect(
-      database.sqlite.prepare("SELECT reserved_ai_neurons FROM daily_usage").get()
-        ?.reserved_ai_neurons,
-    ).toBe(29 * 135);
-    expect(env.JOBS.sendBatch).toHaveBeenCalledTimes(1);
+      database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n,
+    ).toBeLessThanOrEqual(4000);
+    expect(database.sqlite.prepare("SELECT COUNT(*) AS n FROM articles").get()?.n).toBe(200);
     expect(database.state.maximumQueries).toBeLessThanOrEqual(50);
     expect(database.state.maximumBinds).toBeLessThanOrEqual(100);
   });
@@ -374,30 +370,32 @@ describe("automatic summaries", () => {
     "INSERT INTO daily_usage(day_utc,reserved_ai_neurons) VALUES ('2026-10-18',4000)",
     "INSERT INTO daily_usage(day_utc,reserved_queue_ops) VALUES ('2026-10-18',7900)",
   ])("continues collecting when automatic dispatch is blocked by %s", async (sql) => {
-    source("limited");
+    enableClef();
     database.sqlite.exec(sql);
-    await collect(3, "all");
+    await collect(3, "recommended");
     expect(env.JOBS.sendBatch).not.toHaveBeenCalled();
     expect(database.sqlite.prepare("SELECT count(*) AS n FROM articles").get()?.n).toBe(3);
     expect(database.sqlite.prepare("SELECT count(*) AS n FROM article_summaries").get()?.n).toBe(0);
   });
 
   it("refunds failed sends without failing the feed", async () => {
-    source("failed");
+    enableClef();
+    matchArticle();
+    await collect(1, "recommended");
     vi.mocked(env.JOBS.sendBatch).mockRejectedValueOnce(new Error("offline"));
-    await collect(2, "all");
+    await deliver(dispatched()[0]);
     expect(database.sqlite.prepare("SELECT status FROM fetch_jobs").get()?.status).toBe("done");
     expect(
       database.sqlite.prepare("SELECT reserved_ai_neurons FROM daily_usage").get()
         ?.reserved_ai_neurons,
-    ).toBe(0);
+    ).toBeCloseTo(2.1818);
     expect(
       database.sqlite
         .prepare(
           "SELECT count(*) AS n FROM article_summaries WHERE error_code = 'QUEUE_SEND_FAILED'",
         )
         .get()?.n,
-    ).toBe(2);
+    ).toBe(1);
   });
 });
 
@@ -722,7 +720,9 @@ describe("hourly RSS collection", () => {
 
   it("rolls back a failed chunk and resumes after partial save without advancing validators", async () => {
     source("partial");
-    database.sqlite.exec("UPDATE sources SET auto_summary = 'all', etag = 'old-etag'");
+    database.sqlite.exec(
+      "UPDATE sources SET recommendation_mode = 'clef', etag = 'old-etag'; INSERT INTO app_state(key,value) VALUES ('interests','新機能')",
+    );
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response(feed(25), { headers: { ETag: "new-etag" } })),
@@ -744,11 +744,12 @@ describe("hourly RSS collection", () => {
     expect(database.sqlite.prepare("SELECT COUNT(*) AS n FROM articles").get()?.n).toBe(25);
     expect(database.sqlite.prepare("SELECT COUNT(*) AS n FROM item_keys").get()?.n).toBe(25);
     expect(database.sqlite.prepare("SELECT etag FROM sources").get()?.etag).toBe("new-etag");
-    const messages = vi.mocked(env.JOBS.sendBatch).mock.calls.flatMap(([batch]) => [...batch]);
-    expect(messages).toHaveLength(25);
-    expect(
-      new Set(messages.map(({ body }) => body.type === "summarize" && body.articleId)).size,
-    ).toBe(25);
+    const entries = database.sqlite
+      .prepare(
+        "SELECT count(*) AS total,count(DISTINCT value) AS unique_ids FROM recommendation_jobs, json_each(article_ids)",
+      )
+      .get();
+    expect(entries).toEqual({ total: 25, unique_ids: 25 });
   });
 
   it("recovers more than one page of pending, expired sent, and expired running jobs", async () => {

@@ -131,8 +131,10 @@ test("購読の登録・編集・移動・確認付き解除と既存記事の�
   await dialog
     .getByLabel("RSS / Atom URL", { exact: true })
     .fill("https://tayori.invalid/changed.xml");
+  const autoLabel = "Clefが選んだ新着記事を自動要約する";
+  await expect(dialog.getByLabel(autoLabel)).toHaveCount(0);
   await dialog.getByLabel("おすすめへの掲載").selectOption("clef");
-  await dialog.getByLabel("自動要約").selectOption("all");
+  await dialog.getByLabel(autoLabel).check();
   await dialog.getByRole("combobox", { name: "所属フォルダ", exact: true }).selectOption("other");
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await expect(dialog).not.toBeVisible();
@@ -142,7 +144,9 @@ test("購読の登録・編集・移動・確認付き解除と既存記事の�
   await settings.click();
   const edited = page.getByRole("dialog", { name: "編集済み購読", exact: true });
   await expect(edited.getByLabel("おすすめへの掲載")).toHaveValue("clef");
-  await expect(edited.getByLabel("自動要約")).toHaveValue("all");
+  await expect(edited.getByLabel(autoLabel)).toBeChecked();
+  await edited.getByLabel("おすすめへの掲載").selectOption("all");
+  await expect(edited.getByLabel(autoLabel)).toHaveCount(0);
   await expect(edited.getByRole("combobox", { name: "所属フォルダ", exact: true })).toHaveValue(
     "other",
   );

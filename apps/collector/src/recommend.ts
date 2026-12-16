@@ -117,7 +117,6 @@ export async function processRecommendation(env: Env, { jobId }: Job) {
     .bind(jobId)
     .first<SavedJob>();
   if (!job || job.lease_until > now) return;
-  const ids: string[] = JSON.parse(job.article_ids);
   const finish = () =>
     env.DB.prepare("DELETE FROM recommendation_jobs WHERE id=? AND lease_until<=?")
       .bind(jobId, now)
@@ -127,7 +126,7 @@ export async function processRecommendation(env: Env, { jobId }: Job) {
     return;
   }
   if (job.stage === "summary") {
-    await enqueueAutoSummaries(env, job.source_id, job.ai_generation, ids, now, jobId);
+    await enqueueAutoSummaries(env, jobId, now);
     return;
   }
   if (!job.interests) {
@@ -239,15 +238,14 @@ export async function processRecommendation(env: Env, { jobId }: Job) {
     };
   });
   // Save decisions, settle once, and persist the selected-only handoff atomically.
-  const [stored] = await env.DB.batch<{ id: string; recommendation: string }>([
+  const [, , handoff] = await env.DB.batch([
     env.DB.prepare(
       `UPDATE articles SET recommendation = CASE WHEN articles.content_hash IS json_extract(d.value,'$.hash')
          AND EXISTS (SELECT 1 FROM sources WHERE id=? AND ai_generation=? AND status='active')
          AND EXISTS (SELECT 1 FROM app_state WHERE key='interests' AND value=?)
          THEN json_extract(d.value,'$.status') ELSE 'failed' END
        FROM json_each(?) d WHERE articles.id=json_extract(d.value,'$.id')
-         AND EXISTS (SELECT 1 FROM recommendation_jobs WHERE id=? AND owner=? AND stage='running')
-       RETURNING id,recommendation`,
+         AND EXISTS (SELECT 1 FROM recommendation_jobs WHERE id=? AND owner=? AND stage='running')`,
     ).bind(
       job.source_id,
       job.ai_generation,
@@ -276,14 +274,5 @@ export async function processRecommendation(env: Env, { jobId }: Job) {
       "DELETE FROM recommendation_jobs WHERE id=? AND owner=? AND stage='running'",
     ).bind(jobId, owner),
   ]);
-  const selected = stored.results.filter((d) => d.recommendation === "selected").map((d) => d.id);
-  if (job.auto_summary === "recommended" && selected.length)
-    await enqueueAutoSummaries(
-      env,
-      job.source_id,
-      job.ai_generation,
-      selected,
-      Math.floor(Date.now() / 1000),
-      jobId,
-    );
+  if (handoff.meta.changes) await enqueueAutoSummaries(env, jobId, Math.floor(Date.now() / 1000));
 }

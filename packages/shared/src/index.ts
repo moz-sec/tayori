@@ -20,7 +20,7 @@ export const SUMMARY_QUEUE_RESERVATION = 4;
 export const MAX_INTEREST_LENGTH = 500;
 export const ARTICLE_SCOPES = ["all", "recommended", "unread", "read-later", "starred"] as const;
 export const RECOMMENDATION_MODES = ["all", "clef"] as const;
-export const AUTO_SUMMARY_MODES = ["off", "all", "recommended"] as const;
+export const AUTO_SUMMARY_MODES = ["off", "recommended"] as const;
 export type RecommendationMode = (typeof RECOMMENDATION_MODES)[number];
 export type AutoSummaryMode = (typeof AUTO_SUMMARY_MODES)[number];
 
