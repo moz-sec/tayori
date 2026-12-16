@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/preview.yml"
       - ".nvmrc"
+      - "scripts/deploy-app.sh"
       - "package-lock.json"
       - "apps/app/**"
       - "apps/collector/**"
@@ -49,24 +50,14 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build --workspace @tayori/collector -- --mode preview
-      # cf resolves its Vite delegate from the workspace package's node_modules,
-      # while npm hoists this dependency to the repository root.
-      - name: Make the Vite plugin discoverable to cf
-        run: |
-          mkdir -p apps/app/node_modules/@cloudflare
-          ln -s ../../../../node_modules/@cloudflare/vite-plugin apps/app/node_modules/@cloudflare/vite-plugin
-      - name: Migrate preview D1 and deploy preview Workers
+      - run: npm run build --workspace @tayori/app -- --mode preview
+      - name: Migrate preview D1 and deploy authenticated app
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          set -euo pipefail
-          : "${CLOUDFLARE_API_TOKEN:?Missing preview API token}"
-          npm run db:migrate:preview
-      - name: Deploy app Preview
-        working-directory: apps/app
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npm exec -- cf previews deploy --preview-name main --mode preview
+          ACCESS_TEAM_DOMAIN: ${{ secrets.ACCESS_TEAM_DOMAIN }}
+          ACCESS_AUD: ${{ secrets.ACCESS_AUD }}
+          ALLOWED_EMAIL: ${{ secrets.ALLOWED_EMAIL }}
+        run: bash scripts/deploy-app.sh preview
       - name: Deploy collector Worker
         working-directory: apps/collector
         env:
@@ -80,5 +71,5 @@ jobs:
           {
             echo "Commit: $(git rev-parse HEAD)"
             echo "Result: $PREVIEW_STATUS"
-            echo 'Workers: tayori-app Preview (main), tayori-collector-preview'
+            echo 'Workers: tayori-app-preview, tayori-collector-preview'
           } >> "$GITHUB_STEP_SUMMARY"

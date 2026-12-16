@@ -88,13 +88,14 @@ app.get("/api/public/articles/:id", async (c) => {
 app.get("/api/public/articles", async (c) => {
   const { scope = "all", limit = "30", cursor, sourceId, folderId } = c.req.query();
   const pageSize = Number(limit);
-  const position = cursor?.match(/^(-?\d{1,12}):([\w-]{1,128})$/);
+  const position = cursor?.match(/^(-?\d{1,13}):([\w-]{1,128})$/);
   if (
     !["all", "recommended"].includes(scope) ||
     !Number.isInteger(pageSize) ||
     pageSize < 1 ||
     pageSize > 50 ||
-    (cursor !== undefined && !position) ||
+    (cursor !== undefined &&
+      (!position || !Number.isFinite(new Date(Number(position[1]) * 1000).getTime()))) ||
     [sourceId, folderId].some((id) => id !== undefined && !/^[\w-]{1,128}$/.test(id))
   )
     return c.json({ error: "INVALID_QUERY" }, 400);

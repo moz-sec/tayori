@@ -6,9 +6,10 @@ import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 import * as publicEntry from "./src/public.ts" with { type: "cf-worker" };
 
 export default defineConfig(({ isPreview, mode }) => {
-  const preview = isPreview || mode === "preview";
+  // A native Preview would reuse the production Worker's Custom Domain assignment.
+  if (isPreview) throw new Error("Deploy the standalone Preview Worker with --mode preview");
+  const preview = mode === "preview";
   if (mode === "public") {
-    if (isPreview) throw new Error("Public Worker does not support Preview");
     return {
       worker: {
         name: "tayori-public",
@@ -36,36 +37,24 @@ export default defineConfig(({ isPreview, mode }) => {
 
   return {
     worker: {
-      // Native Workers Previews are deployments of this Worker, not a second
-      // Worker script. The mode selects Preview-safe bindings for cf previews.
-      name: "tayori-app",
+      name: preview ? "tayori-app-preview" : "tayori-app",
+      domains: preview
+        ? ["main.tayori.moz-sec.com"]
+        : process.env.TAYORI_PUBLIC_READY === "true"
+          ? ["app.tayori.moz-sec.com"]
+          : ["app.tayori.moz-sec.com", "tayori.moz-sec.com"],
+      workersDev: false,
+      previewUrls: false,
       compatibilityDate: "2026-09-29",
       entrypoint,
-      ...(preview
-        ? {
-            observability: {
-              enabled: true,
-              logs: { enabled: true, headSamplingRate: 1 },
-            },
-          }
+      observability: preview
+        ? { enabled: true, logs: { enabled: true, headSamplingRate: 1 } }
         : {
-            domains: [
-              "app.tayori.moz-sec.com",
-              {
-                hostname: "tayori.moz-sec.com",
-                production: process.env.TAYORI_PUBLIC_READY !== "true",
-                previews: true,
-              },
-            ],
-            workersDev: false,
-            previewUrls: false,
-            observability: {
-              enabled: false,
-              issues: { enabled: false },
-              logs: { enabled: true },
-              traces: { enabled: true },
-            },
-          }),
+            enabled: false,
+            issues: { enabled: false },
+            logs: { enabled: true },
+            traces: { enabled: true },
+          },
       assets: {
         notFoundHandling: "single-page-application",
         // The frontend is served publicly from assets; API requests run through the Worker.

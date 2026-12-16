@@ -93,6 +93,20 @@ describe("public reader", () => {
     expect((await read("articles?cursor=" + page.nextCursor)).data).toEqual([]);
     expect(await read("navigation")).toEqual({ folders: [], sources: [] });
   });
+  it("accepts the cursor returned for a 13-digit publication timestamp", async () => {
+    const { db, get, read, patch } = (fixture = setup());
+    await patch({ isPublic: true });
+    const seconds = Date.parse("+033659-01-01T00:00:00Z") / 1000;
+    db.sqlite.prepare("UPDATE articles SET published_at=? WHERE id='a'").run(seconds);
+    const first = await read("articles?limit=1");
+    expect(first.nextCursor).toBe(`${seconds}:a`);
+    const next = await read("articles?limit=1&cursor=" + first.nextCursor);
+    expect(next).toMatchObject({ data: [{ id: "b" }], nextCursor: null });
+    for (const cursor of ["8640000000001:a", "-8640000000001:a", "10000000000000:a", "1.5:a"]) {
+      expect((await get("articles?cursor=" + cursor)).status).toBe(400);
+    }
+  });
+
   it("blocks management routes, writes, invalid pagination and unauthenticated hosts", async () => {
     const { get, db } = (fixture = setup());
     for (const method of ["POST", "PATCH", "DELETE", "PUT"]) {
