@@ -19,6 +19,163 @@ function database() {
 const headers = { "Content-Type": "application/json", Origin: "http://localhost" };
 
 describe("subscription management API", () => {
+  it("persists independent preferences, rejects unknown modes and never queues existing articles", async () => {
+    const db = database();
+    const env = { DB: db.binding } as Env;
+    const path = "http://localhost/api/v1/sources";
+    const list = async () => (await (await api.request(path, {}, env)).json()).data[0];
+    const patch = (body: Record<string, unknown>) =>
+      api.request(path + "/source", { method: "PATCH", headers, body: JSON.stringify(body) }, env);
+    try {
+      expect(await list()).toMatchObject({ recommendationMode: "all", autoSummary: "off" });
+      expect((await patch({ recommendationMode: "clef" })).status).toBe(200);
+      expect(await list()).toMatchObject({ recommendationMode: "clef", autoSummary: "off" });
+      expect((await patch({ autoSummary: "all" })).status).toBe(400);
+      expect((await patch({ autoSummary: "recommended" })).status).toBe(200);
+      expect(await list()).toMatchObject({
+        recommendationMode: "clef",
+        autoSummary: "recommended",
+      });
+      expect((await patch({ recommendationMode: "all" })).status).toBe(200);
+      expect((await patch({ autoSummary: "recommended" })).status).toBe(400);
+      expect((await patch({ autoSummary: null })).status).toBe(400);
+      expect((await patch({ recommendationMode: "unknown" })).status).toBe(400);
+      expect(await list()).toMatchObject({
+        recommendationMode: "all",
+        autoSummary: "off",
+      });
+      expect(db.sqlite.prepare("SELECT * FROM article_summaries").all()).toEqual([]);
+    } finally {
+      db.sqlite.close();
+    }
+  });
+
+  it("stores one shared interest text and supports clearing it", async () => {
+    const db = database();
+    const env = { DB: db.binding } as Env;
+    const path = "http://localhost/api/v1/settings/interests";
+    const get = async () => (await (await api.request(path, {}, env)).json()).data.interests;
+    const put = (interests: unknown) =>
+      api.request(path, { method: "PUT", headers, body: JSON.stringify({ interests }) }, env);
+    try {
+      expect(await get()).toBe("");
+      expect((await put(" 新機能\n料金改定 ")).status).toBe(200);
+      expect((await put(123)).status).toBe(400);
+      expect((await put("a".repeat(501))).status).toBe(400);
+      expect(await get()).toBe("新機能\n料金改定");
+      await put("  ");
+      expect(await get()).toBe("");
+    } finally {
+      db.sqlite.close();
+    }
+  });
+
+  it("filters stored scores at the inclusive threshold without new AI work", async () => {
+    const db = database();
+    const env = { DB: db.binding } as Env;
+    const base = "http://localhost/api/v1/";
+    const save = (thresholdPercent: unknown) =>
+      api.request(
+        base + "settings/interests",
+        { method: "PUT", headers, body: JSON.stringify({ interests: "RSS", thresholdPercent }) },
+        env,
+      );
+    const get = async (path: string) =>
+      (await (await api.request(base + path, {}, env)).json()).data;
+    try {
+      db.sqlite.exec(
+        "UPDATE sources SET recommendation_mode='clef', auto_summary='recommended'; UPDATE articles SET recommendation='rejected',clef_score=0.45",
+      );
+      expect(await get("settings/interests")).toEqual({ interests: "", thresholdPercent: 70 });
+      expect(await get("articles/article")).toMatchObject({ clefScore: 0.45 });
+      expect(await get("articles?scope=recommended")).toEqual([]);
+      for (const v of [-1, 101, 0.5, "0", null]) expect((await save(v)).status).toBe(400);
+      expect((await get("settings/interests")).interests).toBe("");
+      for (const v of [0, 45, 46, 100]) {
+        expect((await save(v)).status).toBe(200);
+        expect(await get("articles?scope=recommended")).toHaveLength(v <= 45 ? 1 : 0);
+      }
+      await save(undefined);
+      expect((await get("settings/interests")).thresholdPercent).toBe(100);
+      expect(await get("articles")).toMatchObject([{ clefScore: 0.45 }]);
+      expect(db.sqlite.prepare("SELECT * FROM article_summaries").all()).toEqual([]);
+    } finally {
+      db.sqlite.close();
+    }
+  });
+
+  it("paginates recommendations by score, time and ID with unscored articles last", async () => {
+    const db = database();
+    const request = (query: string) =>
+      api.request("http://localhost/api/v1/articles?limit=1&" + query, {}, {
+        DB: db.binding,
+      } as Env);
+    const ranked = "scope=recommended&sort=score";
+    try {
+      for (const [id, score, at] of [
+        ["a", 0.875, -2_208_988_800],
+        ["b", 0.875, -2_208_988_800],
+        ["c", 0.875, 101],
+        ["d", 0, 4_102_444_801],
+        ["e", null, 200],
+      ] as const) {
+        db.sqlite
+          .prepare(
+            "INSERT INTO item_keys(id,source_id,key_hash,first_seen_at) VALUES (?,'source',?,?)",
+          )
+          .run(id, id, at);
+        db.sqlite
+          .prepare(
+            "INSERT INTO articles(id,title,url,first_seen_at,expires_at,clef_score) VALUES (?,?,?, ?,unixepoch()+3600,?)",
+          )
+          .run(id, id, "https://tayori.invalid/" + id, at, score);
+      }
+      let cursor: string | null = null;
+      for (const id of ["c", "b", "a", "d", "article", "e"]) {
+        const page = await (await request(ranked + (cursor ? "&cursor=" + cursor : ""))).json();
+        expect(page.data).toMatchObject([{ id }]);
+        cursor = page.nextCursor;
+        if (id === "c")
+          expect((await request("scope=recommended&cursor=" + cursor)).status).toBe(400);
+      }
+      expect(cursor).toBeNull();
+      const newest = await (await request("scope=recommended")).json();
+      expect(newest.data[0].id).toBe("d");
+      expect((await request(ranked + "&cursor=" + newest.nextCursor)).status).toBe(400);
+      expect((await request("sort=score")).status).toBe(400);
+      expect((await request("scope=recommended&sort=bad")).status).toBe(400);
+    } finally {
+      db.sqlite.close();
+    }
+  });
+
+  it("only filters the recommended scope, including when the selection fails or is pending", async () => {
+    const db = database();
+    const list = async (scope: string) =>
+      (
+        await (
+          await api.request("http://localhost/api/v1/articles?scope=" + scope, {}, {
+            DB: db.binding,
+          } as Env)
+        ).json()
+      ).data;
+    try {
+      expect(await list("recommended")).toHaveLength(1);
+      db.sqlite.exec("UPDATE sources SET recommendation_mode='clef'");
+      for (const status of [null, "failed", "rejected", "selected"]) {
+        db.sqlite.prepare("UPDATE articles SET recommendation=?").run(status);
+        expect(await list("recommended")).toHaveLength(status === "selected" ? 1 : 0);
+        expect(await list("all")).toHaveLength(1);
+        expect(await list("starred")).toHaveLength(1);
+      }
+      db.sqlite.exec("UPDATE sources SET status='archived'");
+      expect(await list("recommended")).toHaveLength(0);
+      expect(await list("all")).toHaveLength(1);
+    } finally {
+      db.sqlite.close();
+    }
+  });
+
   it("renames and moves a feed, including back to unclassified, without changing its URL or articles", async () => {
     const db = database();
     try {

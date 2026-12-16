@@ -11,6 +11,7 @@ const article: Article = {
   url: "https://tayori.invalid/article",
   author: null,
   summary: null,
+  clefScore: null,
   summaryStatus: null,
   publishedAt: null,
   expiresAt: "2026-11-13T00:00:00Z",
@@ -33,6 +34,15 @@ const props = {
   onRetry: vi.fn(),
 };
 describe("article list feedback", () => {
+  it("shows Clef scores including zero only for scored articles", () => {
+    const render = (clefScore: number | null) =>
+      renderToStaticMarkup(
+        createElement(ArticleList, { ...props, articles: [{ ...article, clefScore }] }),
+      );
+    expect(render(null)).not.toContain("Clef");
+    expect(render(0)).toContain("Clef 0%");
+    expect(render(0.69999)).toContain("Clef 69.9%");
+  });
   it.each([
     [null, "AI要約"],
     ["queued", "要約待ち"],

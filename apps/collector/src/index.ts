@@ -1,4 +1,9 @@
-import type { QueueMessage } from "@tayori/shared";
+import {
+  storeWithRecommendations,
+  processRecommendation,
+  recoverRecommendations,
+} from "./recommend";
+import type { RecommendationMode, QueueMessage } from "@tayori/shared";
 import { classifyD1QuotaError } from "@tayori/shared/d1-errors";
 import { dispatchFetchJob } from "@tayori/shared/fetch-jobs";
 import { loadCollectionSchedule, nextCollectionAt } from "@tayori/shared/collection-schedule";
@@ -22,6 +27,8 @@ const FETCH_BATCH_LIMIT = 10;
 interface SourceRow {
   id: string;
   normalized_url: string;
+  ai_generation: number;
+  recommendation_mode: RecommendationMode;
   title: string;
   title_is_custom: number;
   interval_minutes: number;
@@ -78,6 +85,8 @@ export default {
       try {
         if (value.type === "tick") {
           await processTick(env, value.scheduledAt, value.cursor);
+        } else if (value.type === "recommend") {
+          await processRecommendation(env, value);
         } else if (value.type === "summarize") {
           await processSummarize(
             env,
@@ -115,7 +124,7 @@ function isQueueMessage(value: unknown): value is QueueMessage {
       Number(message.scheduledAt) >= 0 &&
       (message.cursor === undefined ||
         (typeof message.cursor === "string" && message.cursor.length <= 100))) ||
-      (message.type === "fetch" &&
+      ((message.type === "fetch" || message.type === "recommend") &&
         typeof message.jobId === "string" &&
         message.jobId.length <= 100) ||
       (message.type === "summarize" &&
@@ -209,6 +218,7 @@ async function processTick(env: Env, scheduledAtMs: number, cursor?: string): Pr
   }
 
   if (due.length === FETCH_BATCH_LIMIT) await continueTick(env, roundAt, due.at(-1)!.id, now);
+  else await recoverRecommendations(env, now);
 }
 
 /** Reserves the delivery budget before sending the next page of this round. */
@@ -273,7 +283,7 @@ async function processFetch(env: Env, jobId: string, allowRunningRetry: boolean)
     const parsed = await parseFeed(xml, source.normalized_url);
     if (parsed.articles.length > MAX_ARTICLES_PER_FEED)
       throw new FeedParseError("Feed contains too many entries.");
-    await storeArticles(env.DB, source, parsed.articles, now, job.generation);
+    await collectArticles(env, source, parsed.articles, now);
     const siteUrl = readSiteUrl(xml, source.normalized_url);
     const newEtag = response.headers.get("etag");
     const newLastModified = response.headers.get("last-modified");
@@ -400,13 +410,14 @@ async function readLimitedText(response: Response): Promise<string> {
 }
 
 /** Inserts new entries and updates changed content while preserving reading state and retention. */
-async function storeArticles(
-  db: D1Database,
+async function collectArticles(
+  env: Env,
   source: SourceRow,
   articles: Awaited<ReturnType<typeof parseFeed>>["articles"],
   now: number,
-  generation: number,
 ): Promise<void> {
+  const db = env.DB;
+  const { generation } = source;
   const incoming = new Map<string, Awaited<ReturnType<typeof parseFeed>>["articles"][number]>();
   for (const article of articles) {
     const keyHash = await sha256(`${source.id}\0${article.keyKind}\0${article.keyValue}`);
@@ -433,11 +444,12 @@ async function storeArticles(
     }
   }
 
-  // Ten entries use <=76 binds per statement and <=47 D1 queries for a 200-entry feed.
+  // 13 entries use 97 binds and leave room for summary dispatch within 50 queries.
   const changed = [...incoming.entries()];
-  for (let offset = 0; offset < changed.length; offset += 10) {
-    const chunk = changed.slice(offset, offset + 10);
-    await db.batch([
+  const writes: D1PreparedStatement[] = [];
+  for (let offset = 0; offset < changed.length; offset += 13) {
+    const chunk = changed.slice(offset, offset + 13);
+    const statements = [
       db
         .prepare(
           `WITH incoming(id) AS (VALUES ${chunk.map(() => "(?)").join(",")})
@@ -482,7 +494,18 @@ async function storeArticles(
           source.id,
           generation,
         ),
-    ]);
+    ];
+    if (source.recommendation_mode === "clef") writes.push(...statements);
+    else await db.batch(statements);
+  }
+  if (writes.length) {
+    await storeWithRecommendations(
+      env,
+      source,
+      changed.map(([id]) => id),
+      writes,
+      Math.floor(Date.now() / 1000),
+    );
   }
 }
 

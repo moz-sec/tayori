@@ -38,10 +38,10 @@ export async function processSummarize(
      WHERE article_id = ? AND requested_at = ?
        AND (status = 'queued' OR (? AND status = 'running'))
        AND EXISTS (SELECT 1 FROM articles WHERE id = ?)
-     RETURNING requested_at`,
+     RETURNING requested_at, auto_content_hash`,
   )
     .bind(leaseUntil, articleId, request.requestedAt, deps.allowRunningRetry ? 1 : 0, articleId)
-    .first<{ requested_at: number }>();
+    .first<{ requested_at: number; auto_content_hash: string | null }>();
   if (!claimed) return;
   // The reservation was taken on the request's UTC day; settle against that day.
   const reservationDay = dayOf(claimed.requested_at);
@@ -67,6 +67,10 @@ export async function processSummarize(
       return;
     }
 
+    if (claimed.auto_content_hash !== null && claimed.auto_content_hash !== article.content_hash) {
+      await fail("ARTICLE_CHANGED", 0);
+      return log("failed", "ARTICLE_CHANGED");
+    }
     const fetched = await fetchArticleHtml(article.url, deps.fetcher);
     if (!fetched.ok) {
       await fail(`FETCH_${fetched.reason.toUpperCase()}`, 0);

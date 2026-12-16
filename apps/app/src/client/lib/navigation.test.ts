@@ -10,7 +10,7 @@ import {
 
 describe("reader URL navigation", () => {
   it("restores each supported scope and round-trips folder/feed identifiers", () => {
-    for (const scope of ["all", "unread", "read-later", "starred"] as const) {
+    for (const scope of ["all", "recommended", "unread", "read-later", "starred"] as const) {
       const view = { ...ALL_ARTICLES, scope };
       expect(readNavigation(navigationHref(view))).toEqual(view);
     }
@@ -18,6 +18,16 @@ describe("reader URL navigation", () => {
       const view = { ...ALL_ARTICLES, [key]: "feed:abc_123-xyz" };
       expect(readNavigation(navigationHref(view))).toEqual(view);
     }
+  });
+
+  it("restores score sorting only on the recommended view", () => {
+    const href = "/?scope=recommended&sort=score";
+    const scored = readNavigation(href);
+    expect(navigationHref(scored)).toBe(href);
+    expect(navigationKey(scored)).not.toBe(navigationKey(readNavigation("/?scope=recommended")));
+    expect(navigationHref(ALL_ARTICLES, href)).toBe("/");
+    expect(readNavigation(href + "&sourceId=feed").sort).toBeUndefined();
+    expect(readNavigation("/?scope=unread&sort=score").sort).toBeUndefined();
   });
 
   it("uses one unambiguous selection when parameters conflict or repeat", () => {

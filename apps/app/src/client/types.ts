@@ -1,4 +1,6 @@
-export type Scope = "all" | "unread" | "read-later" | "starred";
+import type { ARTICLE_SCOPES, AutoSummaryMode, RecommendationMode } from "@tayori/shared";
+
+export type Scope = (typeof ARTICLE_SCOPES)[number];
 
 export interface Folder {
   id: string;
@@ -11,6 +13,8 @@ export interface Folder {
 export interface Source {
   id: string;
   generation: number;
+  recommendationMode: RecommendationMode;
+  autoSummary: AutoSummaryMode;
   siteUrl?: string | null;
   folderId: string | null;
   title: string;
@@ -39,6 +43,7 @@ export interface Article {
   readLater: boolean;
   saved: boolean;
   /** AI summary state; the summary itself is loaded from /articles/:id/summary. */
+  clefScore: number | null;
   summaryStatus: "queued" | "running" | "done" | "failed" | null;
   version: number;
 }

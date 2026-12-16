@@ -6,6 +6,7 @@ import {
   SUMMARY_NEURON_RESERVATION,
   type QueueMessage,
 } from "@tayori/shared";
+import { enqueueAutoSummaries } from "../../collector/src/summary/auto";
 import { api } from "./api";
 import { sqliteD1 } from "../../collector/src/test/sqlite-d1";
 
@@ -61,6 +62,44 @@ afterEach(() => {
 });
 
 describe("POST /articles/:id/summary", () => {
+  it.each(["rejected", "failed", null])(
+    "allows manual summaries for articles with decision %s",
+    async (decision) => {
+      db.sqlite.exec("UPDATE sources SET recommendation_mode='clef', auto_summary='recommended'");
+      db.sqlite.prepare("UPDATE articles SET recommendation=?").run(decision);
+      expect((await post("a", "?onlyMissing=true")).status).toBe(202);
+      expect(sent).toHaveLength(1);
+    },
+  );
+
+  it.each(["auto", "manual", "bulk"])(
+    "shares one claim with %s first and reuses completed summaries",
+    async (first) => {
+      db.sqlite.exec(`
+        UPDATE sources SET recommendation_mode='clef', auto_summary='recommended';
+        UPDATE articles SET recommendation='selected';
+        INSERT INTO recommendation_jobs(id,source_id,ai_generation,article_ids,stage,lease_until,dispatch_after)
+          SELECT 'job',id,ai_generation,'["a"]','summary',0,0 FROM sources;
+      `);
+      const sendBatch = vi.fn();
+      const auto = () => enqueueAutoSummaries({ DB: db.binding, JOBS: { sendBatch } }, "job", NOW);
+      if (first === "auto") {
+        await auto();
+        expect(row()).toMatchObject({ auto_content_hash: "hash-1" });
+      }
+      if (first === "bulk") await post("a", "?onlyMissing=true");
+      await post();
+      await auto();
+      await post("a", "?onlyMissing=true");
+      db.sqlite.exec("UPDATE article_summaries SET status = 'done', summary = '保存済み'");
+      await auto();
+      await post("a", "?onlyMissing=true");
+      expect(row()).toMatchObject({ status: "done", summary: "保存済み" });
+      expect(sent.length + sendBatch.mock.calls.length).toBe(1);
+      expect(usage()).toEqual({ q: 4, n: SUMMARY_NEURON_RESERVATION });
+    },
+  );
+
   it("queues a new summary, reserves Queue and AI budget, and sends one message", async () => {
     const response = await post();
     expect(response.status).toBe(202);
@@ -88,22 +127,46 @@ describe("POST /articles/:id/summary", () => {
     },
   );
 
-  it("releases the reservation if another request finishes before onlyMissing claims the article", async () => {
-    db.sqlite.exec(`
+  it.each(["", "?onlyMissing=true"])(
+    "reuses a concurrent success and releases the reservation for POST %s",
+    async (query) => {
+      db.sqlite.exec(`
       CREATE TRIGGER concurrent_summary AFTER INSERT ON daily_usage BEGIN
         INSERT INTO article_summaries(article_id, status, requested_at, summary)
         VALUES ('a', 'done', ${NOW}, '保存済み');
       END;
     `);
-    const response = await post("a", "?onlyMissing=true");
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({
-      skipped: true,
-      data: { status: "done", summary: "保存済み" },
-    });
-    expect(sent).toHaveLength(0);
-    expect(usage()).toEqual({ q: 0, n: 0 });
-  });
+      const response = await post("a", query);
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        skipped: true,
+        data: { status: "done", summary: "保存済み" },
+      });
+      expect(sent).toHaveLength(0);
+      expect(usage()).toEqual({ q: 0, n: 0 });
+    },
+  );
+
+  it.each([true, false])(
+    "retries a concurrent failure only for manual requests (onlyMissing=%s)",
+    async (onlyMissing) => {
+      db.sqlite.exec(`
+      CREATE TRIGGER concurrent_failure AFTER INSERT ON daily_usage BEGIN
+        INSERT INTO article_summaries(article_id, status, requested_at, error_code)
+        VALUES ('a', 'failed', ${NOW}, 'QUEUE_SEND_FAILED');
+      END;
+    `);
+      const response = await post("a", onlyMissing ? "?onlyMissing=true" : "");
+      expect(response.status).toBe(onlyMissing ? 200 : 202);
+      expect(row()).toMatchObject(
+        onlyMissing ? { status: "failed" } : { status: "queued", error_code: null },
+      );
+      expect(sent).toHaveLength(onlyMissing ? 0 : 1);
+      expect(usage()).toEqual(
+        onlyMissing ? { q: 0, n: 0 } : { q: 4, n: SUMMARY_NEURON_RESERVATION },
+      );
+    },
+  );
 
   it("onlyMissing queues a previously unrequested article once", async () => {
     expect((await post("a", "?onlyMissing=true")).status).toBe(202);

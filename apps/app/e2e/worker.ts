@@ -24,6 +24,7 @@ export default {
       const dependencyOrder = [
         "board_articles",
         "fetch_jobs",
+        "recommendation_jobs",
         "article_summaries",
         "articles",
         "item_keys",
@@ -88,6 +89,16 @@ export default {
           ),
         );
       }
+      statements.push(
+        env.DB.prepare(
+          "UPDATE articles SET recommendation='rejected', clef_score=0.625 WHERE id='article-01'",
+        ),
+      );
+      statements.push(
+        env.DB.prepare(
+          "UPDATE articles SET recommendation='rejected', clef_score=0.69 WHERE id='article-55'",
+        ),
+      );
       await env.DB.batch(statements);
       return Response.json({ ok: true });
     }

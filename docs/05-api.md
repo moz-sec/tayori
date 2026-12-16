@@ -9,6 +9,11 @@
   - 入力・役割: 本人確認と固定保持日数
   - 成功: 200
 
+- Method / Path: GET /settings/interests、PUT /settings/interests
+  - 入力・役割: 全購読先に共通の関心事項を取得・保存する。PUTでは `interests` に500文字以内の自由文を指定する。空欄で選別を停止する。
+  - `thresholdPercent` は掲載に必要な最低スコアを示す0〜100の整数。初期値は70で、PUTで省略すると現在の値を維持する。
+  - 成功: 200
+
 - Method / Path: GET /folders
   - 入力・役割: 階層と並び順
   - 成功: 200
@@ -38,7 +43,7 @@
   - 成功: 201（初回取得は非同期）
 
 - Method / Path: PATCH /sources/:id
-  - 入力・役割: url, folderId, title, expectedGeneration（url指定時は必須）
+  - 入力・役割: url, folderId, title, recommendationMode, autoSummary, expectedGeneration（url指定時は必須）
   - 成功: 200
 
 - Method / Path: DELETE /sources/:id
@@ -54,7 +59,7 @@
   - 成功: 200
 
 - Method / Path: GET /articles
-  - 入力・役割: scope, folderId, sourceId, cursor, limit
+  - 入力・役割: scope, sort, folderId, sourceId, cursor, limit
   - 成功: 200
 
 - Method / Path: GET /articles/:id
@@ -90,8 +95,10 @@
   - 入力・役割: 共通収集設定を保存し、購読先の次回予定を再計算
   - 成功: 200
 
-`scope` には `all`、`unread`、`read-later`、`starred` を指定します。フォルダを指定すると、その子孫にある購読先の記事も対象になります。`cursor` の順序キーは検証し、SQL
-に直接連結しません。
+`scope` には `all`、`recommended`（購読中のおすすめ記事）、`unread`、`read-later`、`starred` を指定します。
+並び順は `sort=newest`（新着順）が初期値です。`scope=recommended` のときだけ `sort=score`（Clefのスコアが高い順）を指定できます。
+同点の記事は新着順に並べ、スコアがない記事は末尾にまとめます。並び順を変更した場合は `cursor` を省略して先頭から取得してください。
+フォルダを指定すると、その子孫にある購読先の記事も対象になります。`cursor` の順序キーは検証し、SQLに直接連結しません。
 
 `GET /status` の収集状態には次の値も含まれる。日時は ISO 8601 形式である。
 
@@ -123,6 +130,7 @@
 - 購読URL正規化と一意制約により移行の再送を許容する。フォルダの重複登録は409を返す。
 - 新規購読の登録・インポート時は、初回RSS取得ジョブをQueueへ送信する。RSS取得と記事保存は非同期で行い、送信に失敗した場合は毎時のCollector tickで回収する。
 - 画面のRefreshとページ表示はD1に保存済みの記事を再取得するだけとし、RSS取得ジョブは作成しない。
+- 記事一覧と記事詳細は、選外でもClefのスコアを `clefScore`（0〜1の数値）で返す。スコアがない場合は `null` を返す。
 - 記事一覧と記事詳細は、AI要約の状態を `summaryStatus`（queued / running / done / failed / null）で返す。要約の本文は `GET /articles/:id/summary` で取得する。
 - AI要約の依頼は、Workers AIかQueueの1日の上限に達していれば429と `AI_DAILY_LIMIT` / `QUEUE_DAILY_LIMIT` を返す。
   Retry-Afterは上限が戻るまでの秒数。Queueへの送信に失敗したら503と `QUEUE_SEND_FAILED` を返す。
@@ -175,7 +183,12 @@
 
 ## 購読先の更新
 
-`PATCH /sources/:id` は表示名、所属フォルダとRSS / Atom URLを更新する。URLは登録時と同じHTTP/HTTPS・公開先URLの検証と正規化を行い、別の購読先と正規化後のURLが重複する場合は
+`PATCH /sources/:id` は表示名、所属フォルダ、RSS / Atom URL、おすすめへの掲載、自動要約の対象を更新する。
+`recommendationMode` は `all`（すべて掲載、初期値）か `clef`（Clefで選別）、`autoSummary` は `off`（初期値）か `recommended` を指定する。
+`recommended` は `clef` の場合だけ指定でき、Clefが選んだ新着記事だけを自動で要約する。
+掲載方法を `all` に変更すると自動要約は `off` に戻る。それ以外の省略した設定は変わらない。
+
+URLは登録時と同じHTTP/HTTPS・公開先URLの検証と正規化を行い、別の購読先と正規化後のURLが重複する場合は
 `409 SOURCE_ALREADY_EXISTS` を返して変更しない。
 
 購読先の一覧・登録・更新のレスポンスには設定の版 `generation` を含む。URLを含むPATCHでは、編集開始時に取得した版を `expectedGeneration` として指定する。不指定は

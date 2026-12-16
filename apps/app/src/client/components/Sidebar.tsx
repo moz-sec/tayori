@@ -9,11 +9,12 @@ import {
   type DragEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { normalizeFeedUrl } from "@tayori/shared";
+import { ARTICLE_SCOPES, normalizeFeedUrl } from "@tayori/shared";
 import { MoveItemDialog, type MoveItem } from "./MoveItemDialog";
 import { humanError } from "../lib/errors";
 import { FolderDialog as FolderDialogModal } from "./FolderDialog";
 import {
+  LuSparkles,
   LuBookmark,
   LuCircle,
   LuFolder,
@@ -27,7 +28,7 @@ import {
 } from "react-icons/lu";
 import { flattenFolders, readExpandedFolders, saveExpandedFolders } from "../lib/folder-tree";
 import { formatDate } from "../lib/format";
-import { isPlainNavigation, navigationHref } from "../lib/navigation";
+import { scopeLabels, isPlainNavigation, navigationHref } from "../lib/navigation";
 import type { Folder, FolderDialog, Scope, Source } from "../types";
 
 interface SidebarProps {
@@ -336,7 +337,7 @@ export function Sidebar(props: SidebarProps) {
             </span>
           </div>
           <nav aria-label="記事の絞り込み" className="menu menu-sm gap-1 p-0">
-            {(["all", "unread", "read-later", "starred"] as Scope[]).map((item) => (
+            {ARTICLE_SCOPES.map((item) => (
               <li key={item}>
                 <a
                   aria-current={scope === item && !folderId && !sourceId ? "page" : undefined}
@@ -353,7 +354,7 @@ export function Sidebar(props: SidebarProps) {
                   }}
                 >
                   <span className="flex w-5 justify-center">{scopeIcon(item)}</span>
-                  {scopeLabel(item)}
+                  {scopeLabels[item]}
                 </a>
               </li>
             ))}
@@ -707,14 +708,14 @@ function SourceIcon({ siteUrl, feedUrl }: { siteUrl?: string | null; feedUrl: st
   );
 }
 
-/** Returns the sidebar label for an article scope. */
-function scopeLabel(scope: Scope): string {
-  return { all: "すべての記事", unread: "未読", "read-later": "あとで読む", starred: "お気に入り" }[
-    scope
-  ];
-}
 /** Returns the navigation icon for an article scope. */
 function scopeIcon(scope: Scope) {
-  const Icon = { all: LuRss, unread: LuCircle, "read-later": LuBookmark, starred: LuStar }[scope];
+  const Icon = {
+    all: LuRss,
+    recommended: LuSparkles,
+    unread: LuCircle,
+    "read-later": LuBookmark,
+    starred: LuStar,
+  }[scope];
   return <Icon aria-hidden="true" />;
 }

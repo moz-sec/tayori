@@ -69,6 +69,18 @@ beforeEach(() => {
 });
 
 describe("processSummarize", () => {
+  it("cancels automatic requests for changed articles before fetching the new URL", async () => {
+    seed();
+    db.sqlite.exec("UPDATE article_summaries SET auto_content_hash='old-hash'");
+    const fetcher = vi.fn();
+    await run(aiReturning({}), fetcher);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(summaryRow()).toMatchObject({
+      status: "failed",
+      error_code: "ARTICLE_CHANGED",
+      neurons: 0,
+    });
+  });
   it("stores a finished summary and settles the reservation to the actual Neurons", async () => {
     seed();
     const ai = aiReturning({

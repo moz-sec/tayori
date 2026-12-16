@@ -7,6 +7,8 @@ import type { Source } from "../types";
 const source: Source = {
   id: "source",
   generation: 1,
+  recommendationMode: "all",
+  autoSummary: "off",
   folderId: null,
   title: "Feed",
   url: "https://tayori.invalid/feed",

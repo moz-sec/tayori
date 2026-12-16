@@ -1,6 +1,14 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { swaggerUI } from "@hono/swagger-ui";
 import {
+  CLEF_THRESHOLD_SQL,
+  MAX_INTEREST_LENGTH,
+  ARTICLE_SCOPES,
+  AUTO_SUMMARY_MODES,
+  RECOMMENDATION_MODES,
+  SUMMARY_QUEUE_RESERVATION,
+  type AutoSummaryMode,
+  type RecommendationMode,
   DEFAULT_RETENTION_DAYS,
   MAX_AI_NEURONS_PER_DAY,
   MAX_QUEUE_OPERATIONS_PER_DAY,
@@ -38,6 +46,8 @@ type SourceRow = {
   folder_id: string | null;
   title: string;
   title_is_custom: number;
+  recommendation_mode: RecommendationMode;
+  auto_summary: AutoSummaryMode;
   site_url: string | null;
   normalized_url: string;
   status: "active" | "archived";
@@ -67,6 +77,7 @@ type ArticleRow = {
   starred: number;
   read_later: number;
   version: number;
+  clef_score: number | null;
   summary_status: SummaryRow["status"] | null;
 };
 
@@ -83,9 +94,6 @@ type SummaryRow = {
   lease_until: number | null;
   article_hash: string | null;
 };
-
-/** Queue operations reserved per summary request (send plus delivery), as for fetch jobs. */
-const SUMMARY_QUEUE_RESERVATION = 4;
 
 class ApiError extends Error {
   constructor(
@@ -145,6 +153,37 @@ api.get("/me", (c) =>
 );
 
 api.route("/settings", collectionSettingsApi);
+
+const readInterestsSql = `SELECT COALESCE((SELECT value FROM app_state WHERE key='interests'), '') AS interests,
+  ${CLEF_THRESHOLD_SQL} AS thresholdPercent`;
+
+api.get("/settings/interests", async (c) => {
+  return c.json({ data: await c.env.DB.prepare(readInterestsSql).first() });
+});
+
+api.put("/settings/interests", async (c) => {
+  const body = await readJson(c.req.raw);
+  if (typeof body.interests !== "string" || body.interests.length > MAX_INTEREST_LENGTH)
+    throw new ApiError(400, "INVALID_INTERESTS");
+  const threshold = body.thresholdPercent;
+  const save = (key: string, value: string) =>
+    c.env.DB.prepare(
+      "INSERT INTO app_state(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).bind(key, value);
+  const statements = [save("interests", body.interests.trim())];
+  if (threshold !== undefined) {
+    if (
+      typeof threshold !== "number" ||
+      !Number.isInteger(threshold) ||
+      threshold < 0 ||
+      threshold > 100
+    )
+      throw new ApiError(400, "INVALID_THRESHOLD");
+    statements.push(save("clef_threshold", String(threshold)));
+  }
+  const result = await c.env.DB.batch([...statements, c.env.DB.prepare(readInterestsSql)]);
+  return c.json({ data: result.at(-1)!.results[0] });
+});
 
 api.get("/folders", async (c) => {
   const now = unixNow();
@@ -288,7 +327,7 @@ api.get("/sources", async (c) => {
        WHERE a.read_at IS NULL AND (a.expires_at > ? OR a.starred = 1 OR a.read_later = 1)
        GROUP BY k.source_id
      )
-     SELECT s.id, s.generation, s.folder_id, s.title, s.site_url, s.normalized_url, s.status, s.interval_minutes,
+     SELECT s.id, s.generation, s.recommendation_mode, s.auto_summary, s.folder_id, s.title, s.site_url, s.normalized_url, s.status, s.interval_minutes,
        s.next_fetch_at, s.last_checked_at, s.last_success_at, s.last_error_code, s.consecutive_failures,
        COALESCE(u.unread_count, 0) AS unread_count
      FROM sources s LEFT JOIN unread u ON u.source_id = s.id
@@ -358,6 +397,21 @@ api.patch("/sources/:id", async (c) => {
   if (body.status !== undefined) throw new ApiError(400, "INVALID_SOURCE_STATUS");
   if (current.status === "archived") throw new ApiError(400, "USE_ARCHIVE_ENDPOINT");
   const title = body.title === undefined ? current.title : readName(body.title);
+  const recommendationMode =
+    body.recommendationMode === undefined ? current.recommendation_mode : body.recommendationMode;
+  const autoSummary =
+    body.autoSummary === undefined
+      ? recommendationMode === "clef"
+        ? current.auto_summary
+        : "off"
+      : body.autoSummary;
+  if (!RECOMMENDATION_MODES.some((mode) => mode === recommendationMode))
+    throw new ApiError(400, "INVALID_RECOMMENDATION_MODE");
+  if (
+    !AUTO_SUMMARY_MODES.some((mode) => mode === autoSummary) ||
+    (recommendationMode !== "clef" && autoSummary !== "off")
+  )
+    throw new ApiError(400, "INVALID_AUTO_SUMMARY");
   const titleIsCustom = body.title === undefined ? current.title_is_custom : 1;
   const url = body.url === undefined ? current.normalized_url : readFeedUrl(body.url);
   if (url !== current.normalized_url) {
@@ -370,7 +424,7 @@ api.patch("/sources/:id", async (c) => {
       const [updated] = await c.env.DB.batch([
         c.env.DB.prepare(
           `UPDATE sources SET folder_id = ?, status = ?, title = ?, title_is_custom = ?,
-             normalized_url = ?, generation = generation + 1, etag = NULL, last_modified = NULL,
+             recommendation_mode = ?, auto_summary = ?, normalized_url = ?, generation = generation + 1, etag = NULL, last_modified = NULL,
              site_url = NULL, last_checked_at = NULL, last_success_at = NULL,
              consecutive_failures = 0, last_error_code = NULL, last_error_at = NULL,
              retry_not_before = NULL, next_fetch_at = ? WHERE id = ? AND generation = ?
@@ -380,6 +434,8 @@ api.patch("/sources/:id", async (c) => {
           current.status,
           title,
           titleIsCustom,
+          recommendationMode,
+          autoSummary,
           url,
           nextFetchAt,
           id,
@@ -400,9 +456,18 @@ api.patch("/sources/:id", async (c) => {
     await enqueueInitialFetch(c.env.DB, c.env.JOBS, id, current.generation + 1);
   } else {
     const updated = await c.env.DB.prepare(
-      "UPDATE sources SET folder_id = ?, status = ?, title = ?, title_is_custom = ?, generation = generation + 1 WHERE id = ? AND generation = ?",
+      "UPDATE sources SET folder_id = ?, status = ?, title = ?, title_is_custom = ?, recommendation_mode = ?, auto_summary = ?, generation = generation + 1 WHERE id = ? AND generation = ?",
     )
-      .bind(folderId, current.status, title, titleIsCustom, id, expectedGeneration)
+      .bind(
+        folderId,
+        current.status,
+        title,
+        titleIsCustom,
+        recommendationMode,
+        autoSummary,
+        id,
+        expectedGeneration,
+      )
       .run();
     if (!updated.meta.changes) throw new ApiError(409, "SOURCE_VERSION_CONFLICT");
   }
@@ -493,15 +558,23 @@ api.get("/subscriptions.opml", async (c) => {
 
 api.get("/articles", async (c) => {
   const scope = c.req.query("scope") ?? "all";
-  if (!["all", "unread", "read-later", "starred"].includes(scope))
-    throw new ApiError(400, "INVALID_SCOPE");
+  if (!ARTICLE_SCOPES.some((item) => item === scope)) throw new ApiError(400, "INVALID_SCOPE");
+  const sort = c.req.query("sort") ?? "newest";
+  const byScore = sort === "score";
+  if (byScore ? scope !== "recommended" : sort !== "newest")
+    throw new ApiError(400, "INVALID_SORT");
   const sourceId = optionalId(c.req.query("sourceId"));
   const folderId = optionalId(c.req.query("folderId"));
   const limit =
     c.req.query("limit") === undefined ? 50 : readInteger(Number(c.req.query("limit")), 1, 50);
-  const cursor = c.req.query("cursor") ? decodeCursor(c.req.query("cursor")!) : null;
+  const cursor = c.req.query("cursor") ? decodeCursor(c.req.query("cursor")!, byScore) : null;
   const where = ["(a.expires_at > ? OR a.starred = 1 OR a.read_later = 1)"];
   const values: Array<string | number | null> = [unixNow()];
+  if (scope === "recommended")
+    where.push(
+      `s.status = 'active' AND (s.recommendation_mode = 'all'
+        OR COALESCE(a.clef_score >= ${CLEF_THRESHOLD_SQL} / 100.0, a.recommendation = 'selected'))`,
+    );
   if (scope === "unread") where.push("a.read_at IS NULL");
   if (scope === "read-later") where.push("a.read_later = 1");
   if (scope === "starred") where.push("a.starred = 1");
@@ -516,22 +589,24 @@ api.get("/articles", async (c) => {
     ) SELECT id FROM descendants)`);
     values.push(folderId);
   }
+  // A missing score sorts below even a valid zero. Use the same key for pagination.
+  const keys = ["COALESCE(a.published_at, a.first_seen_at)", "a.id"];
+  if (byScore) keys.unshift("COALESCE(a.clef_score, -1)");
   if (cursor) {
-    where.push(
-      "(COALESCE(a.published_at, a.first_seen_at) < ? OR (COALESCE(a.published_at, a.first_seen_at) = ? AND a.id < ?))",
-    );
-    values.push(cursor.at, cursor.at, cursor.id);
+    where.push(`(${keys.join(", ")}) < (${keys.map(() => "?").join(", ")})`);
+    if (cursor.score !== undefined) values.push(cursor.score);
+    values.push(cursor.at, cursor.id);
   }
   values.push(limit + 1);
   const result = await c.env.DB.prepare(
     `SELECT a.id, s.id AS source_id, s.title AS source_title, a.title, a.url, a.author,
        a.summary_text, a.published_at, a.first_seen_at, a.expires_at, a.read_at,
        a.starred, a.read_later,
-       a.version, sm.status AS summary_status
+       a.version, a.clef_score, sm.status AS summary_status
      FROM articles a JOIN item_keys k ON k.id = a.id JOIN sources s ON s.id = k.source_id
      LEFT JOIN article_summaries sm ON sm.article_id = a.id
      WHERE ${where.join(" AND ")}
-     ORDER BY COALESCE(a.published_at, a.first_seen_at) DESC, a.id DESC LIMIT ?`,
+     ORDER BY ${keys.join(" DESC, ")} DESC LIMIT ?`,
   )
     .bind(...values)
     .all<ArticleRow>();
@@ -541,7 +616,7 @@ api.get("/articles", async (c) => {
   const last = page.at(-1);
   return c.json({
     data: page.map(articleDto),
-    nextCursor: hasMore && last ? encodeCursor(last) : null,
+    nextCursor: hasMore && last ? encodeCursor(last, byScore) : null,
   });
 });
 
@@ -651,18 +726,26 @@ api.post("/articles/:id/summary", async (c) => {
     throw new ApiError(429, aiFull ? "AI_DAILY_LIMIT" : "QUEUE_DAILY_LIMIT");
   }
 
-  // A concurrent request may have queued it between the read above and here.
+  // Retry concurrent failures, but regenerate only the completed result seen before reserving.
   const claimed = await db
     .prepare(
       `INSERT INTO article_summaries(article_id, status, requested_at) VALUES (?, 'queued', ?)
        ON CONFLICT(article_id) DO UPDATE SET status = 'queued', error_code = NULL, lease_until = NULL,
-         requested_at = excluded.requested_at, completed_at = NULL
-       WHERE ? = 0 AND (article_summaries.status NOT IN ('queued', 'running')
+         requested_at = excluded.requested_at, completed_at = NULL, auto_content_hash = NULL
+       WHERE ? = 0 AND (article_summaries.status = 'failed'
+          OR (article_summaries.status = 'done' AND article_summaries.requested_at = ?)
           OR (article_summaries.status = 'running' AND article_summaries.lease_until <= ?)
           OR (article_summaries.status = 'queued' AND article_summaries.requested_at <= ?))
        RETURNING article_id`,
     )
-    .bind(id, now, Number(onlyMissing), now, now - SUMMARY_QUEUED_TIMEOUT_SECONDS)
+    .bind(
+      id,
+      now,
+      Number(onlyMissing),
+      current?.status === "done" ? current.requested_at : null,
+      now,
+      now - SUMMARY_QUEUED_TIMEOUT_SECONDS,
+    )
     .first<{ article_id: string }>();
   if (!claimed) {
     await releaseSummaryBudget(db, day).run();
@@ -874,7 +957,7 @@ async function loadArticle(db: D1Database, id: string): Promise<ArticleRow | nul
       `SELECT a.id, s.id AS source_id, s.title AS source_title, a.title, a.url, a.author,
        a.summary_text, a.published_at, a.first_seen_at, a.expires_at, a.read_at,
        a.starred, a.read_later,
-       a.version, sm.status AS summary_status
+       a.version, a.clef_score, sm.status AS summary_status
      FROM articles a JOIN item_keys k ON k.id = a.id JOIN sources s ON s.id = k.source_id
      LEFT JOIN article_summaries sm ON sm.article_id = a.id
      WHERE a.id = ? AND (a.expires_at > ? OR a.starred = 1 OR a.read_later = 1)`,
@@ -902,6 +985,7 @@ function articleDto(row: ArticleRow) {
     readLater: Boolean(row.read_later),
     saved,
     version: row.version,
+    clefScore: row.clef_score ?? null,
     summaryStatus: row.summary_status ?? null,
   };
 }
@@ -964,6 +1048,8 @@ function sourceDto(row: SourceRow) {
   return {
     id: row.id,
     generation: row.generation,
+    recommendationMode: row.recommendation_mode,
+    autoSummary: row.auto_summary,
     folderId: row.folder_id,
     title: row.title,
     siteUrl: row.site_url,
@@ -1071,22 +1157,37 @@ function unixNow(): number {
   return Math.floor(Date.now() / 1000);
 }
 
-function encodeCursor(row: ArticleRow): string {
-  const payload = JSON.stringify({ at: row.published_at ?? row.first_seen_at, id: row.id });
+function encodeCursor(row: ArticleRow, byScore: boolean): string {
+  const payload = JSON.stringify({
+    at: row.published_at ?? row.first_seen_at,
+    id: row.id,
+    score: byScore ? (row.clef_score ?? -1) : undefined,
+  });
   return btoa(String.fromCharCode(...new TextEncoder().encode(payload)))
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/g, "");
 }
 
-function decodeCursor(value: string): { at: number; id: string } {
+function decodeCursor(value: string, byScore: boolean) {
   if (value.length > 512 || !/^[A-Za-z0-9_-]+$/.test(value))
     throw new ApiError(400, "INVALID_CURSOR");
   try {
     const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
     const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
     const payload = asRecord(JSON.parse(new TextDecoder().decode(bytes)));
-    return { at: readInteger(payload.at, 0, 4_102_444_800), id: readId(payload.id) };
+    const score = payload.score;
+    if (
+      byScore !== (score !== undefined) ||
+      (score !== undefined &&
+        (typeof score !== "number" || (score !== -1 && (score < 0 || score > 1))))
+    )
+      throw new ApiError(400, "INVALID_CURSOR");
+    return {
+      score,
+      at: readInteger(payload.at, -8_640_000_000_000, 8_640_000_000_000),
+      id: readId(payload.id),
+    };
   } catch {
     throw new ApiError(400, "INVALID_CURSOR");
   }

@@ -1,3 +1,9 @@
+import {
+  MAX_INTEREST_LENGTH,
+  ARTICLE_SCOPES,
+  AUTO_SUMMARY_MODES,
+  RECOMMENDATION_MODES,
+} from "@tayori/shared";
 import { z, type OpenAPIHono } from "@hono/zod-openapi";
 
 type OpenAPIRegistry = OpenAPIHono["openAPIRegistry"];
@@ -19,6 +25,8 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
   });
   const SourceSchema = z.object({
     id: z.string(),
+    recommendationMode: z.enum(RECOMMENDATION_MODES),
+    autoSummary: z.enum(AUTO_SUMMARY_MODES),
     generation: z.number().int().min(1),
     folderId: z.string().nullable(),
     title: z.string(),
@@ -49,6 +57,7 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
     readLater: z.boolean(),
     saved: z.boolean(),
     version: z.number(),
+    clefScore: z.number().min(0).max(1).nullable(),
     summaryStatus: z.enum(["queued", "running", "done", "failed"]).nullable(),
   });
   const SummarySchema = z.object({
@@ -137,7 +146,23 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
     });
   };
 
+  const interestsSchema = z.object({
+    interests: z.string().max(MAX_INTEREST_LENGTH),
+    thresholdPercent: z.number().int().min(0).max(100),
+  });
   for (const method of ["get", "put"] as const) {
+    addOperation({
+      method,
+      path: "/settings/interests",
+      summary:
+        method === "get" ? "全購読先に共通の関心事項を取得" : "全購読先に共通の関心事項を保存",
+      description:
+        "関心事項を空欄にすると選別を停止します。掲載のしきい値は0〜100%で、初期値は70%です。",
+      ...(method === "put"
+        ? { request: { body: interestsSchema.partial({ thresholdPercent: true }) } }
+        : {}),
+      responses: { 200: jsonResponse(dataResponse(interestsSchema), "保存済みの関心事項です。") },
+    });
     addOperation({
       method,
       path: "/settings/collection-schedule",
@@ -323,6 +348,16 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
       params: idParams,
       body: z.object({
         url: z.string().url().max(2048).optional(),
+        recommendationMode: z
+          .enum(RECOMMENDATION_MODES)
+          .optional()
+          .describe("all はすべて掲載し、clef は選別した記事だけをおすすめに掲載します。"),
+        autoSummary: z
+          .enum(AUTO_SUMMARY_MODES)
+          .optional()
+          .describe(
+            "recommended はClefが選んだ新着記事だけを自動要約します。すべて掲載の場合はoffのみ指定できます。",
+          ),
         expectedGeneration: z
           .number()
           .int()
@@ -382,10 +417,12 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
     method: "get",
     path: "/articles",
     summary: "記事一覧",
-    description: "記事一覧の上限は50件です。cursorを使って続きを取得できます。",
+    description:
+      "記事一覧の上限は50件です。初期値は新着順です。おすすめではsort=scoreでClefのスコアが高い順に取得できます。続きは同じ並び順でcursorを指定します。",
     request: {
       query: z.object({
-        scope: z.enum(["all", "unread", "read-later", "starred"]).optional(),
+        scope: z.enum(ARTICLE_SCOPES).optional(),
+        sort: z.enum(["newest", "score"]).optional(),
         folderId: z.string().optional(),
         sourceId: z.string().optional(),
         cursor: z.string().optional(),
