@@ -5,6 +5,7 @@ import { defineConfig } from "vite";
 
 /** Test-only entrypoint and ephemeral bindings; never uses the developer's local D1. */
 export default defineConfig({
+  define: { "import.meta.env.VITE_E2E": "true" },
   plugins: [
     cloudflare({
       config: (config) => ({

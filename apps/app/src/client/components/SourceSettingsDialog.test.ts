@@ -8,6 +8,7 @@ const source: Source = {
   id: "source",
   generation: 1,
   recommendationMode: "all",
+  isPublic: false,
   autoSummary: "off",
   folderId: null,
   title: "Feed",

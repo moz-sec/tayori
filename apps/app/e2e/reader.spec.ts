@@ -189,7 +189,7 @@ test("購読の登録・編集・移動・確認付き解除と既存記事の�
   await expect(
     edited.getByRole("button", { name: "確認して購読解除", exact: true }),
   ).toBeDisabled();
-  await edited.getByRole("checkbox").check();
+  await edited.getByRole("checkbox", { name: "の購読を解除します" }).check();
   await edited.getByRole("button", { name: "確認して購読解除", exact: true }).click();
   await expect(edited).not.toBeVisible();
   await expect(settings).toHaveCount(0);
@@ -855,4 +855,44 @@ test("一括要約を中止すると送信中の記事までで止まる", async
   resume();
   await expect(page.getByText(/1件を受け付けました。残りの依頼を中止/)).toBeVisible();
   expect(calls).toBe(1);
+});
+
+test("購読設定で公開した記事だけをログインなしで閲覧できる", async ({ page, request }) => {
+  const settings = page.getByRole("button", { name: "テスト購読の購読設定" });
+  await settings.click();
+  const publish = page.getByLabel("この購読先を公開する");
+  await expect(publish).not.toBeChecked();
+  await publish.check();
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "テスト購読", exact: true })).toHaveCount(0);
+  await settings.click();
+  await expect(publish).toBeChecked();
+  await page.goto("/public");
+  await expect(page.getByRole("link", { name: "ログイン" })).toHaveAttribute(
+    "href",
+    "https://app.tayori.moz-sec.com/",
+  );
+  await expect(page.locator("article")).toHaveCount(30);
+  await expect(page.getByText("未読", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "おすすめ" }).click();
+  await page.getByRole("combobox").selectOption("folderId=parent");
+  await page.getByRole("button", { name: "さらに読み込む" }).click();
+  await expect(page.locator("article")).toHaveCount(55);
+  await page.getByRole("combobox").selectOption("sourceId=seed-source");
+  await expect(page.locator("article")).toHaveCount(30);
+  await page.route("https://tayori.invalid/**", (route) => route.fulfill({ body: "記事" }));
+  const popup = page.waitForEvent("popup");
+  await page.getByRole("link", { name: "テスト記事 01" }).click();
+  await (await popup).close();
+  expect((await (await request.get("/api/v1/articles/article-01")).json()).data.read).toBe(false);
+  expect(
+    (
+      await request.patch("/api/v1/sources/seed-source", {
+        headers: { Origin: "http://127.0.0.1:4173" },
+        data: { isPublic: false },
+      })
+    ).ok(),
+  ).toBeTruthy();
+  await page.reload();
+  await expect(page.getByText("表示できる記事はありません。")).toBeVisible();
 });

@@ -1,7 +1,7 @@
 import { ArticleSummary } from "./ArticleSummary";
 import { LuMail, LuStar } from "react-icons/lu";
 import type { Article } from "../types";
-import { formatDate } from "../lib/format";
+import { ArticleMeta, ArticleLink } from "./ArticleHeading";
 import type { ArticleEmptyState } from "../lib/article-empty-state";
 
 interface ArticleListProps {
@@ -145,32 +145,23 @@ function ArticleCard({
             />
             <span className="sr-only">選択</span>
           </label>
-          <span className="min-w-0 max-w-full font-semibold text-primary">
-            {article.sourceTitle}
-          </span>
-          <span aria-hidden="true">·</span>
-          <time>{formatDate(article.publishedAt ?? article.expiresAt)}</time>
-          {article.clefScore != null && (
-            <span className="whitespace-nowrap tabular-nums" title="Clefによる関心事項との一致度">
-              Clef {Math.floor(article.clefScore * 1000) / 10}%
-            </span>
-          )}
+          <ArticleMeta
+            sourceTitle={article.sourceTitle}
+            date={article.publishedAt ?? article.expiresAt}
+            clefScore={article.clefScore}
+          />
           <span className={`badge badge-xs ${article.read ? "badge-outline" : "badge-primary"}`}>
             {article.read ? "既読" : "未読"}
           </span>
         </div>
-        <a
-          className="link link-hover text-xl font-semibold leading-snug text-base-content"
-          href={article.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={() => {
+        <ArticleLink
+          url={article.url}
+          title={article.title}
+          onOpen={() => {
             if (!article.read && !updatesDisabled)
               onUpdate(article, { read: true }, "既読にしました");
           }}
-        >
-          {article.title}
-        </a>
+        />
         {article.author && <p className="text-sm text-base-content/75">{article.author}</p>}
         {article.summary && (
           <p className="line-clamp-3 whitespace-pre-line text-sm leading-6 text-base-content/75">

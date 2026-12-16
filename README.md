@@ -2,7 +2,7 @@
 
 読みたいサイトを自分の分類方法で整理できる、個人向けの RSS リーダーです。Feedly の無料プランで特に気になっていたフォルダ数の制限をなくし、フィードやフォルダを自分の使い方に合わせて管理できるアプリを目指しています。
 
-> **初期実装です。** 基本の購読・収集・閲覧フローを実装しました。Preview 配備の成功は確認済みですが、本番設定や実購読先での負荷確認は未確認です。認証、監視、復元の実環境での検証状況も未確認です。
+> **初期実装です。** 基本の購読・収集・閲覧フローを実装しました。専用WorkerへのPreview配備、本番設定、実購読先での負荷は未確認です。認証、監視、復元の実環境での検証状況も未確認です。
 
 ## 初期実装の機能
 
@@ -159,12 +159,11 @@ CloudflareのリソースとGitHub Actionsを初回設定してから、GitHub A
 セットアップ手順は[CI/CD設計](docs/11-ci-cd.md)を参照してください。
 
 `cf deploy`のdry runは各Workerのディレクトリで`npm exec cf -- deploy --prebuilt --dry-run`を実行します。
-公開ホスト名とAccess適用を決めるまで本番デプロイはしないでください。mainのappはCloudflare Workers Previewsで配備し、collectorはQueue consumerとCron
-Triggerを使うため専用のPreview Workerを使います。
+公開ホスト名とAccess適用を決めるまで本番デプロイはしないでください。mainのappとcollectorはそれぞれPreview専用のWorkerに配備します。
 
 ## セキュリティとプライバシー
 
-Tayori は個人用を想定しています。API Worker は Cloudflare Access JWT を検証し、許可メールアドレス、issuer、audience が揃わない場合はリクエストを拒否します。
+Tayori は個人用を想定しています。本人用のAPI Worker は Cloudflare Access JWT を検証し、許可メールアドレス、issuer、audience が揃わない場合はリクエストを拒否します。
 これらのシークレットを設定していないローカルホストでは、開発用の認証方法を使います。フィード取得では URL、リダイレクト先、応答サイズ、取得時間を制限していますが、DNS 再束縛を完全には防げません。実際の購読先で検証するまでは、
 本番利用を控えてください。
 

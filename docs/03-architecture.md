@@ -6,6 +6,9 @@ Cloudflareの制限値は[無料枠・運用設計](07-operations.md)、配備�
 
 ```mermaid
 flowchart LR
+    R["閲覧者"] --> P["tayori-public"]
+    P -->|"公開対象を検索"| D
+    P -->|"ログイン"| A
     U["本人のPC / スマートフォン"] --> A["Cloudflare Access"]
     subgraph CF["Cloudflare / Free前提"]
         A --> W["tayori-app Worker
@@ -30,15 +33,18 @@ tick / fetch"]
 
 | リソース                | 責務                                                           |
 | ----------------------- | -------------------------------------------------------------- |
+| tayori-public Worker    | 公開画面と閲覧専用APIの配信                                    |
 | tayori-app Worker       | API、Access JWT確認、Static Assets経由のReact UI配信           |
 | tayori-collector Worker | scheduledは監視集計とtick送信。queueで配信対象選定・取得・整理 |
 | D1: tayori-db           | 購読・記事・既読・保存・収集ジョブ・予算を集約するデータベース |
 | Queues: tayori-jobs     | tick / fetchメッセージ。本文を入れない                         |
 | Cloudflare Access       | 通信元を制限                                                   |
 
-Web UI と API は同じオリジンで提供する。
+公開用と本人用でWorkerを分け、それぞれの画面とAPIを同じオリジンで提供する。記事の見出し、リンク、日時の表示は共用する。
+公開用の接続先は本番D1とレート制限用のサービスだけで、QueueやWorkers AIには接続しない。
+D1の接続自体には書き込み権限がある。公開APIは専用のSELECT文だけを使い、管理APIを登録しない。
 Workers Static Assets を使い、Pages には配置しない。
-API はすべてのリクエストで Access JWT を検証する。
+本人用のAPIはリクエストごとにAccess JWTを検証する。
 workers.dev 上の静的アセット自体は Access で保護されない可能性があるため、公開前に Access で保護したカスタムホスト名を用意する。
 併せて workers.dev 経路を無効化するか保護し、Preview URLを含む直接アクセス可能な経路でも保護を確認する。
 
@@ -94,13 +100,13 @@ HTTP(S)の公開URLのみ。URLとリダイレクト先を検証し、認証付�
 
 ## 6. 認証と公開経路
 
-AccessでUIとAPI全体を保護する方針。メールPINを初期候補とする。API Workerは署名・issuer・audience・期限・本人の識別を確認し、未設定/無効時は拒否する。実環境の設定と保護範囲は未確認。
+本人用とPreviewではAccessでUIとAPI全体を保護する。メールPINを初期候補とする。API Workerは署名・issuer・audience・期限・本人の識別を確認し、未設定/無効時は拒否する。実環境の設定と保護範囲は未確認。
 検証済みのプラットフォームidentity機能を使う場合も同じ受け入れ条件を満たす。
 
 静的アセットはWorkerを経由せず配信し、APIのみWorkerで認証する。静的アセットを含む公開経路のAccess保護は別途確認する。collectorのHTTP公開は無効化し、public
 route・workers.dev・preview経由の収集起動を作らない。
 
-Cookie認証の更新APIは同一Origin確認、JSON Content-Type、CSRF対策を実施。APIレスポンスはprivate/no-store。秘密鍵・APIトークンをブラウザへ渡さない。
+Cookie認証の更新APIは同一Origin確認、JSON Content-Type、CSRF対策を実施。本人用のAPIレスポンスはprivate/no-store。秘密鍵・APIトークンをブラウザへ渡さない。
 
 ## 7. おすすめと記事のAI要約
 

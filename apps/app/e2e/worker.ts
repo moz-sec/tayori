@@ -1,4 +1,5 @@
-import { api } from "../src/api";
+import publicApi from "../src/public";
+import { api, type AppBindings } from "../src/api";
 
 const migrations = import.meta.glob<string>("../../../migrations/*.sql", {
   query: "?raw",
@@ -8,7 +9,7 @@ const migrations = import.meta.glob<string>("../../../migrations/*.sql", {
 
 /** This entrypoint is selected exclusively by vite.e2e.config.ts. */
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: AppBindings, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/__e2e/reset") {
       if (
@@ -99,9 +100,22 @@ export default {
           "UPDATE articles SET recommendation='rejected', clef_score=0.69 WHERE id='article-55'",
         ),
       );
+      if (url.searchParams.has("summary")) {
+        statements.push(
+          env.DB.prepare(
+            "INSERT INTO article_summaries (article_id,status,summary,requested_at) VALUES ('article-01','done','この記事では、RSSの仕組みと購読方法を紹介しています。',unixepoch())",
+          ),
+        );
+      }
       await env.DB.batch(statements);
       return Response.json({ ok: true });
     }
+    if (url.pathname.startsWith("/api/public/"))
+      return publicApi.fetch(
+        request,
+        { DB: env.DB, PUBLIC_READS: { limit: async () => ({ success: true }) } },
+        ctx,
+      );
     return api.fetch(request, env, ctx);
   },
 };

@@ -18,6 +18,8 @@ erDiagram
         string id PK
         string folder_id FK
         string normalized_url UK
+        boolean is_public
+        int url_changed_at
         string status
         int next_fetch_at
         int generation
@@ -114,6 +116,12 @@ URLはフラグメント除去、host正規化等の安全な範囲だけを正�
 
 `item_keys` は購読解除後も保持する。件数の増加を監視し、自動で期限切れ記事を削除しても同じ記事が再登録されないようにする。将来「履歴を完全に消去」する機能を設ける場合は、
 記事が再取り込みされる可能性を明示する操作として別途設計する。
+
+## 公開範囲
+
+`0008_public_sources.sql` で購読先に公開フラグ `is_public` とURL変更時刻 `url_changed_at` を追加する。初期値はどちらも0とする。
+URLの変更時にトリガーで公開を解除し、変更時刻を記録する。再公開しても、その時刻と同じ秒かそれ以前に初めて取得した記事は公開しない。
+公開対象の検索には `item_keys(source_id, first_seen_at)` の索引を使い、期限を過ぎた記事のキーを読み飛ばす。
 
 ## 4. 保持と同時更新
 

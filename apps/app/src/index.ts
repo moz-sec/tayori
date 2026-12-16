@@ -1,3 +1,4 @@
-import { api } from "./api";
+import { api, type AppBindings } from "./api";
 
-export default api;
+const worker: ExportedHandler<AppBindings> = api;
+export default worker;

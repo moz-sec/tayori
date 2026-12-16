@@ -45,7 +45,27 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build
+      - name: Check Worker domains after public cutover
+        env:
+          TAYORI_PUBLIC_READY: "true"
+        run: |
+          check_domain() {
+            node --input-type=module - "$1" "$2" <<'JS'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+          const worker = JSON.parse(readFileSync("apps/app/.cloudflare/output/v1/workers/default/worker.config.json", "utf8"));
+          assert.equal(worker.name, process.argv[2]);
+          assert.deepEqual(worker.domains, [process.argv[3]]);
+          assert.equal(worker.workersDev, false);
+          assert.equal(worker.previewUrls, false);
+          JS
+          }
+          npm run build --workspace @tayori/app -- --mode preview
+          check_domain tayori-app-preview main.tayori.moz-sec.com
+          npm run build:public --workspace @tayori/app
+          check_domain tayori-public tayori.moz-sec.com
+          npm run build
+          check_domain tayori-app app.tayori.moz-sec.com
       - name: Install browser for E2E
         run: npx playwright install --with-deps chromium
       - name: Browser E2E
