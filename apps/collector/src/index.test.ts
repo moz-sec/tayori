@@ -198,9 +198,10 @@ describe("automatic summaries", () => {
     );
     const rows = database.sqlite
       .prepare(
-        "SELECT a.recommendation, a.read_at, a.expires_at, sm.status FROM articles a LEFT JOIN article_summaries sm ON a.id=sm.article_id ORDER BY recommendation",
+        "SELECT a.recommendation, a.clef_score, a.read_at, a.expires_at, sm.status FROM articles a LEFT JOIN article_summaries sm ON a.id=sm.article_id ORDER BY recommendation",
       )
       .all();
+    expect(rows.map((r) => r.clef_score)).toEqual([null, 0.3, 0.7]);
     expect(rows.map((r) => [r.recommendation, r.status])).toEqual([
       ["failed", null],
       ["rejected", null],
@@ -215,6 +216,27 @@ describe("automatic summaries", () => {
     ).toBeCloseTo(137.1818);
   });
 
+  it("uses the threshold at decision time to select new articles for automatic summaries", async () => {
+    enableClef();
+    await collect(2, "recommended");
+    const run = vi.fn(async () => {
+      database.sqlite.exec("INSERT INTO app_state(key,value) VALUES ('clef_threshold','85')");
+      return {
+        answers: { item0: { type: "noul", noul: 0.84999 }, item1: { type: "noul", noul: 0.85 } },
+        usage: { input_tokens: 100 },
+      };
+    });
+    env.AI = { ...env.AI, run } as unknown as Ai;
+    await deliver(dispatched()[0]);
+    expect(
+      database.sqlite
+        .prepare(
+          "SELECT a.clef_score FROM articles a JOIN article_summaries sm ON sm.article_id=a.id",
+        )
+        .all(),
+    ).toEqual([{ clef_score: 0.85 }]);
+  });
+
   it("discards a result when shared interests change during selection", async () => {
     enableClef();
     await collect(1, "recommended");
@@ -225,8 +247,8 @@ describe("automatic summaries", () => {
     env.AI = { ...env.AI, run } as unknown as Ai;
     await deliver(dispatched()[0]);
     expect(
-      database.sqlite.prepare("SELECT recommendation FROM articles").get()?.recommendation,
-    ).toBe("failed");
+      database.sqlite.prepare("SELECT recommendation, clef_score FROM articles").get(),
+    ).toEqual({ recommendation: "failed", clef_score: null });
     expect(dispatched().map((m) => m.type)).toEqual(["recommend"]);
   });
 
@@ -297,7 +319,7 @@ describe("automatic summaries", () => {
     const run = matchArticle();
     const [job] = dispatched();
     database.state.beforeQuery = (sql) => {
-      if (sql.includes("UPDATE articles SET recommendation")) throw new Error("D1 unavailable");
+      if (sql.includes("UPDATE articles SET (recommendation")) throw new Error("D1 unavailable");
     };
     await expect(deliver(job)).rejects.toThrow("D1 unavailable");
     database.state.beforeQuery = () => {};

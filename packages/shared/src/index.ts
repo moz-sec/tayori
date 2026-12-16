@@ -17,6 +17,8 @@ export const SUMMARY_NEURON_RESERVATION = 135;
 export const SUMMARY_QUEUED_TIMEOUT_SECONDS = 3_600;
 
 export const SUMMARY_QUEUE_RESERVATION = 4;
+export const CLEF_THRESHOLD_SQL =
+  "COALESCE((SELECT CAST(value AS INTEGER) FROM app_state WHERE key='clef_threshold'), 70)";
 export const MAX_INTEREST_LENGTH = 500;
 export const ARTICLE_SCOPES = ["all", "recommended", "unread", "read-later", "starred"] as const;
 export const RECOMMENDATION_MODES = ["all", "clef"] as const;

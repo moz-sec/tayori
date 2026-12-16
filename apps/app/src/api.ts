@@ -1,6 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { swaggerUI } from "@hono/swagger-ui";
 import {
+  CLEF_THRESHOLD_SQL,
   MAX_INTEREST_LENGTH,
   ARTICLE_SCOPES,
   AUTO_SUMMARY_MODES,
@@ -76,6 +77,7 @@ type ArticleRow = {
   starred: number;
   read_later: number;
   version: number;
+  clef_score: number | null;
   summary_status: SummaryRow["status"] | null;
 };
 
@@ -152,24 +154,35 @@ api.get("/me", (c) =>
 
 api.route("/settings", collectionSettingsApi);
 
+const readInterestsSql = `SELECT COALESCE((SELECT value FROM app_state WHERE key='interests'), '') AS interests,
+  ${CLEF_THRESHOLD_SQL} AS thresholdPercent`;
+
 api.get("/settings/interests", async (c) => {
-  const interests = await c.env.DB.prepare(
-    "SELECT value FROM app_state WHERE key = 'interests'",
-  ).first<string>("value");
-  return c.json({ data: { interests: interests ?? "" } });
+  return c.json({ data: await c.env.DB.prepare(readInterestsSql).first() });
 });
 
 api.put("/settings/interests", async (c) => {
   const body = await readJson(c.req.raw);
   if (typeof body.interests !== "string" || body.interests.length > MAX_INTEREST_LENGTH)
     throw new ApiError(400, "INVALID_INTERESTS");
-  const interests = body.interests.trim();
-  await c.env.DB.prepare(
-    "INSERT INTO app_state(key,value) VALUES ('interests',?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  )
-    .bind(interests)
-    .run();
-  return c.json({ data: { interests } });
+  const threshold = body.thresholdPercent;
+  const save = (key: string, value: string) =>
+    c.env.DB.prepare(
+      "INSERT INTO app_state(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).bind(key, value);
+  const statements = [save("interests", body.interests.trim())];
+  if (threshold !== undefined) {
+    if (
+      typeof threshold !== "number" ||
+      !Number.isInteger(threshold) ||
+      threshold < 0 ||
+      threshold > 100
+    )
+      throw new ApiError(400, "INVALID_THRESHOLD");
+    statements.push(save("clef_threshold", String(threshold)));
+  }
+  const result = await c.env.DB.batch([...statements, c.env.DB.prepare(readInterestsSql)]);
+  return c.json({ data: result.at(-1)!.results[0] });
 });
 
 api.get("/folders", async (c) => {
@@ -555,7 +568,8 @@ api.get("/articles", async (c) => {
   const values: Array<string | number | null> = [unixNow()];
   if (scope === "recommended")
     where.push(
-      "s.status = 'active' AND (s.recommendation_mode = 'all' OR a.recommendation = 'selected')",
+      `s.status = 'active' AND (s.recommendation_mode = 'all'
+        OR COALESCE(a.clef_score >= ${CLEF_THRESHOLD_SQL} / 100.0, a.recommendation = 'selected'))`,
     );
   if (scope === "unread") where.push("a.read_at IS NULL");
   if (scope === "read-later") where.push("a.read_later = 1");
@@ -582,7 +596,7 @@ api.get("/articles", async (c) => {
     `SELECT a.id, s.id AS source_id, s.title AS source_title, a.title, a.url, a.author,
        a.summary_text, a.published_at, a.first_seen_at, a.expires_at, a.read_at,
        a.starred, a.read_later,
-       a.version, sm.status AS summary_status
+       a.version, a.clef_score, sm.status AS summary_status
      FROM articles a JOIN item_keys k ON k.id = a.id JOIN sources s ON s.id = k.source_id
      LEFT JOIN article_summaries sm ON sm.article_id = a.id
      WHERE ${where.join(" AND ")}
@@ -937,7 +951,7 @@ async function loadArticle(db: D1Database, id: string): Promise<ArticleRow | nul
       `SELECT a.id, s.id AS source_id, s.title AS source_title, a.title, a.url, a.author,
        a.summary_text, a.published_at, a.first_seen_at, a.expires_at, a.read_at,
        a.starred, a.read_later,
-       a.version, sm.status AS summary_status
+       a.version, a.clef_score, sm.status AS summary_status
      FROM articles a JOIN item_keys k ON k.id = a.id JOIN sources s ON s.id = k.source_id
      LEFT JOIN article_summaries sm ON sm.article_id = a.id
      WHERE a.id = ? AND (a.expires_at > ? OR a.starred = 1 OR a.read_later = 1)`,
@@ -965,6 +979,7 @@ function articleDto(row: ArticleRow) {
     readLater: Boolean(row.read_later),
     saved,
     version: row.version,
+    clefScore: row.clef_score ?? null,
     summaryStatus: row.summary_status ?? null,
   };
 }

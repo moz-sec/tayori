@@ -4,14 +4,17 @@ import { request } from "../lib/api-client";
 import { humanError } from "../lib/errors";
 
 const path = "/settings/interests";
-type Response = { data: { interests: string } };
+type Response = { data: { interests: string; thresholdPercent: number } };
 
 export function InterestSettings({
+  onSaved,
   onPendingChange,
 }: {
+  onSaved: () => void;
   onPendingChange: (pending: boolean) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const [threshold, setThreshold] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -22,7 +25,10 @@ export function InterestSettings({
     setError("");
     void request<Response>(path, { signal: controller.signal })
       .then(({ data }) => {
-        if (!controller.signal.aborted) setDraft(data.interests);
+        if (!controller.signal.aborted) {
+          setDraft(data.interests);
+          setThreshold(String(data.thresholdPercent));
+        }
       })
       .catch((cause) => {
         if (!controller.signal.aborted) setError(humanError(cause));
@@ -40,10 +46,12 @@ export function InterestSettings({
     try {
       const { data } = await request<Response>(path, {
         method: "PUT",
-        body: JSON.stringify({ interests: draft }),
+        body: JSON.stringify({ interests: draft, thresholdPercent: Number(threshold) }),
       });
       setDraft(data.interests);
+      setThreshold(String(data.thresholdPercent));
       setSaved(true);
+      onSaved();
     } catch (cause) {
       setError(humanError(cause));
     } finally {
@@ -90,12 +98,32 @@ export function InterestSettings({
               }}
             />
           </label>
+          <label className="flex flex-wrap items-center gap-2 font-semibold">
+            おすすめに掲載する最低スコア（%）
+            <input
+              type="number"
+              className="input input-bordered input-sm w-24 tabular-nums"
+              min={0}
+              max={100}
+              step={1}
+              required
+              disabled={pending}
+              value={threshold}
+              onChange={(e) => {
+                setThreshold(e.currentTarget.value);
+                setSaved(false);
+              }}
+            />
+          </label>
+          <p className="tayori-settings-description">
+            この値以上の記事を掲載します。保存すると過去の採点済み記事にも反映されます。過去の記事は自動要約しません。
+          </p>
           <button className="btn btn-primary" type="submit" disabled={pending}>
-            {pending ? "保存中…" : "関心事項を保存"}
+            {pending ? "保存中…" : "おすすめ設定を保存"}
           </button>
           {saved && (
             <p role="status">
-              {draft ? "関心事項を保存しました。" : "Clefによる選別を停止しました。"}
+              {draft ? "おすすめ設定を保存しました。" : "Clefによる選別を停止しました。"}
             </p>
           )}
         </form>

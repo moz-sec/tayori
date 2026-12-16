@@ -16,6 +16,7 @@ interface SettingsDialogProps {
   importSummary: string;
   importRows: ImportRow[];
   busy: boolean;
+  onInterestsSaved: () => void;
   onClose: () => void;
   onRestoreSource: (id: string) => Promise<void>;
   onCreateSource: (event: FormEvent<HTMLFormElement>) => Promise<void> | void;
@@ -32,6 +33,7 @@ export function SettingsDialog({
   importSummary,
   importRows,
   busy,
+  onInterestsSaved,
   onClose,
   onRestoreSource,
   onCreateSource,
@@ -183,7 +185,7 @@ export function SettingsDialog({
                 <p>記事の収集とおすすめを管理します。</p>
               </header>
               <CollectionSettings onPendingChange={setSchedulePending} />
-              <InterestSettings onPendingChange={setInterestPending} />
+              <InterestSettings onSaved={onInterestsSaved} onPendingChange={setInterestPending} />
               <section
                 className="mt-6 border-t border-base-300 pt-4"
                 aria-labelledby="archived-sources-title"

@@ -1,10 +1,9 @@
-import { SUMMARY_QUEUE_RESERVATION, type QueueMessage } from "@tayori/shared";
+import { CLEF_THRESHOLD_SQL, SUMMARY_QUEUE_RESERVATION, type QueueMessage } from "@tayori/shared";
 import { AUTO_NEURONS, AUTO_QUEUE_OPS, enqueueAutoSummaries } from "./summary/auto";
 import { isAiDailyLimitError } from "./summary/summarize";
 
 type Job = Extract<QueueMessage, { type: "recommend" }>;
 const RECOMMEND_BATCH_SIZE = 8;
-const MATCH_THRESHOLD = 0.7;
 const NEURONS_PER_TOKEN = 21_818 / 1_000_000;
 // Reserve at most one Clef context. Settle against usage.input_tokens when available.
 const RESERVATION = Math.ceil(65_536 * NEURONS_PER_TOKEN);
@@ -234,16 +233,19 @@ export async function processRecommendation(env: Env, { jobId }: Job) {
     return {
       id: a.id,
       hash: a.content_hash,
-      status: valid ? (score >= MATCH_THRESHOLD ? "selected" : "rejected") : "failed",
+      score: valid ? score : null,
     };
   });
   // Save decisions, settle once, and persist the selected-only handoff atomically.
   const [, , handoff] = await env.DB.batch([
     env.DB.prepare(
-      `UPDATE articles SET recommendation = CASE WHEN articles.content_hash IS json_extract(d.value,'$.hash')
+      `UPDATE articles SET (recommendation, clef_score) = (
+         SELECT CASE WHEN score IS NULL THEN 'failed'
+                     WHEN score >= ${CLEF_THRESHOLD_SQL} / 100.0 THEN 'selected' ELSE 'rejected' END, score
+         FROM (SELECT CASE WHEN articles.content_hash IS json_extract(d.value,'$.hash')
          AND EXISTS (SELECT 1 FROM sources WHERE id=? AND ai_generation=? AND status='active')
          AND EXISTS (SELECT 1 FROM app_state WHERE key='interests' AND value=?)
-         THEN json_extract(d.value,'$.status') ELSE 'failed' END
+         THEN json_extract(d.value,'$.score') END AS score))
        FROM json_each(?) d WHERE articles.id=json_extract(d.value,'$.id')
          AND EXISTS (SELECT 1 FROM recommendation_jobs WHERE id=? AND owner=? AND stage='running')`,
     ).bind(

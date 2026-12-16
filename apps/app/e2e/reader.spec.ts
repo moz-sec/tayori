@@ -16,14 +16,19 @@ test.beforeEach(async ({ request, page }) => {
 });
 
 test("共通の関心事項を保存し、おすすめと全記事を切り替える", async ({ page }) => {
+  await expect(page.getByText("Clef 62.5%")).toBeVisible();
   const settings = page.getByRole("button", { name: "設定", exact: true });
   await settings.click();
   const dialog = page.getByRole("dialog", { name: "設定", exact: true });
   await dialog.getByRole("textbox", { name: "関心事項", exact: true }).fill("クラウドの新機能");
-  await dialog.getByRole("button", { name: "関心事項を保存" }).click();
-  await expect(dialog.getByText("関心事項を保存しました。")).toBeVisible();
+  const threshold = dialog.getByRole("spinbutton", { name: "おすすめに掲載する最低スコア（%）" });
+  await expect(threshold).toHaveValue("70");
+  await threshold.fill("80");
+  await dialog.getByRole("button", { name: "おすすめ設定を保存" }).click();
+  await expect(dialog.getByText("おすすめ設定を保存しました。")).toBeVisible();
   await dialog.getByRole("button", { name: "閉じる" }).click();
   await settings.click();
+  await expect(threshold).toHaveValue("80");
   await expect(dialog.getByRole("textbox", { name: "関心事項", exact: true })).toHaveValue(
     "クラウドの新機能",
   );
@@ -37,6 +42,13 @@ test("共通の関心事項を保存し、おすすめと全記事を切り替�
   await page.getByLabel("おすすめへの掲載").selectOption("clef");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByText("おすすめの記事はまだありません")).toBeVisible();
+  await settings.click();
+  await threshold.fill("60");
+  await dialog.getByRole("button", { name: "おすすめ設定を保存" }).click();
+  await expect(dialog.getByText("おすすめ設定を保存しました。")).toBeVisible();
+  await dialog.getByRole("button", { name: "閉じる" }).click();
+  await expect(page.locator("article")).toHaveCount(1);
+  await expect(page.getByText("Clef 62.5%")).toBeVisible();
   await page.getByRole("link", { name: "すべての記事", exact: true }).click();
   await expect(page.locator("article")).toHaveCount(50);
 });

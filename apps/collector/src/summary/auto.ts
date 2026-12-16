@@ -1,4 +1,5 @@
 import {
+  CLEF_THRESHOLD_SQL,
   MAX_AI_NEURONS_PER_DAY,
   MAX_QUEUE_OPERATIONS_PER_DAY,
   SUMMARY_NEURON_RESERVATION,
@@ -31,7 +32,7 @@ export async function enqueueAutoSummaries(
        JOIN item_keys k ON k.id = a.id AND k.source_id = s.id
        WHERE j.id = ? AND j.stage = 'summary' AND s.status = 'active'
          AND s.recommendation_mode = 'clef' AND s.auto_summary = 'recommended'
-         AND a.recommendation = 'selected'
+         AND a.recommendation = 'selected' AND (a.clef_score IS NULL OR a.clef_score >= ${CLEF_THRESHOLD_SQL} / 100.0)
          AND NOT EXISTS (SELECT 1 FROM article_summaries WHERE article_id = a.id)
          AND NOT EXISTS (SELECT 1 FROM app_state WHERE key = 'ai_paused_until' AND CAST(value AS INTEGER) > ?)
        ORDER BY incoming.key

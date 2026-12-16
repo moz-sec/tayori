@@ -43,6 +43,7 @@ export interface Article {
   readLater: boolean;
   saved: boolean;
   /** AI summary state; the summary itself is loaded from /articles/:id/summary. */
+  clefScore: number | null;
   summaryStatus: "queued" | "running" | "done" | "failed" | null;
   version: number;
 }

@@ -89,6 +89,11 @@ export default {
           ),
         );
       }
+      statements.push(
+        env.DB.prepare(
+          "UPDATE articles SET recommendation='rejected', clef_score=0.625 WHERE id='article-01'",
+        ),
+      );
       await env.DB.batch(statements);
       return Response.json({ ok: true });
     }

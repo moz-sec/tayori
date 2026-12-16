@@ -777,6 +777,9 @@ export function App() {
       </SidebarPanel>
       {collectionSettingsOpen && (
         <SettingsDialog
+          onInterestsSaved={() => {
+            if (scope === "recommended") void reload();
+          }}
           initialSection={settingsInitialSection}
           folders={folders}
           sources={sources}

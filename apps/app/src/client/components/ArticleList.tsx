@@ -150,6 +150,11 @@ function ArticleCard({
           </span>
           <span aria-hidden="true">·</span>
           <time>{formatDate(article.publishedAt ?? article.expiresAt)}</time>
+          {article.clefScore != null && (
+            <span className="whitespace-nowrap tabular-nums" title="Clefによる関心事項との一致度">
+              Clef {Math.floor(article.clefScore * 1000) / 10}%
+            </span>
+          )}
           <span className={`badge badge-xs ${article.read ? "badge-outline" : "badge-primary"}`}>
             {article.read ? "既読" : "未読"}
           </span>

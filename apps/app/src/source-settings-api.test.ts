@@ -70,6 +70,40 @@ describe("subscription management API", () => {
     }
   });
 
+  it("filters stored scores at the inclusive threshold without new AI work", async () => {
+    const db = database();
+    const env = { DB: db.binding } as Env;
+    const base = "http://localhost/api/v1/";
+    const save = (thresholdPercent: unknown) =>
+      api.request(
+        base + "settings/interests",
+        { method: "PUT", headers, body: JSON.stringify({ interests: "RSS", thresholdPercent }) },
+        env,
+      );
+    const get = async (path: string) =>
+      (await (await api.request(base + path, {}, env)).json()).data;
+    try {
+      db.sqlite.exec(
+        "UPDATE sources SET recommendation_mode='clef', auto_summary='recommended'; UPDATE articles SET recommendation='rejected',clef_score=0.45",
+      );
+      expect(await get("settings/interests")).toEqual({ interests: "", thresholdPercent: 70 });
+      expect(await get("articles/article")).toMatchObject({ clefScore: 0.45 });
+      expect(await get("articles?scope=recommended")).toEqual([]);
+      for (const v of [-1, 101, 0.5, "0", null]) expect((await save(v)).status).toBe(400);
+      expect((await get("settings/interests")).interests).toBe("");
+      for (const v of [0, 45, 46, 100]) {
+        expect((await save(v)).status).toBe(200);
+        expect(await get("articles?scope=recommended")).toHaveLength(v <= 45 ? 1 : 0);
+      }
+      await save(undefined);
+      expect((await get("settings/interests")).thresholdPercent).toBe(100);
+      expect(await get("articles")).toMatchObject([{ clefScore: 0.45 }]);
+      expect(db.sqlite.prepare("SELECT * FROM article_summaries").all()).toEqual([]);
+    } finally {
+      db.sqlite.close();
+    }
+  });
+
   it("only filters the recommended scope, including when the selection fails or is pending", async () => {
     const db = database();
     const list = async (scope: string) =>

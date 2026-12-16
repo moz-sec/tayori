@@ -57,6 +57,7 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
     readLater: z.boolean(),
     saved: z.boolean(),
     version: z.number(),
+    clefScore: z.number().min(0).max(1).nullable(),
     summaryStatus: z.enum(["queued", "running", "done", "failed"]).nullable(),
   });
   const SummarySchema = z.object({
@@ -145,15 +146,21 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
     });
   };
 
-  const interestsSchema = z.object({ interests: z.string().max(MAX_INTEREST_LENGTH) });
+  const interestsSchema = z.object({
+    interests: z.string().max(MAX_INTEREST_LENGTH),
+    thresholdPercent: z.number().int().min(0).max(100),
+  });
   for (const method of ["get", "put"] as const) {
     addOperation({
       method,
       path: "/settings/interests",
       summary:
         method === "get" ? "全購読先に共通の関心事項を取得" : "全購読先に共通の関心事項を保存",
-      description: "空欄にするとClefによる選別を停止します。",
-      ...(method === "put" ? { request: { body: interestsSchema } } : {}),
+      description:
+        "関心事項を空欄にすると選別を停止します。掲載のしきい値は0〜100%で、初期値は70%です。",
+      ...(method === "put"
+        ? { request: { body: interestsSchema.partial({ thresholdPercent: true }) } }
+        : {}),
       responses: { 200: jsonResponse(dataResponse(interestsSchema), "保存済みの関心事項です。") },
     });
     addOperation({
