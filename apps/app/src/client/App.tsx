@@ -420,6 +420,8 @@ export function App() {
       method: "POST",
       body: JSON.stringify({
         url: values.get("url"),
+        scoringEnabled: values.get("scoringEnabled") === "true",
+        autoSummary: values.get("autoSummary"),
         title: values.get("title") || undefined,
         folderId: values.get("folderId") || null,
       }),
@@ -796,7 +798,7 @@ export function App() {
       {collectionSettingsOpen && (
         <SettingsDialog
           onInterestsSaved={() => {
-            if (scope === "recommended") void reload();
+            void reload();
           }}
           initialSection={settingsInitialSection}
           folders={folders}

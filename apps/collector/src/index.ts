@@ -3,7 +3,7 @@ import {
   processRecommendation,
   recoverRecommendations,
 } from "./recommend";
-import type { RecommendationMode, QueueMessage } from "@tayori/shared";
+import type { AutoSummaryMode, QueueMessage } from "@tayori/shared";
 import { classifyD1QuotaError } from "@tayori/shared/d1-errors";
 import { dispatchFetchJob } from "@tayori/shared/fetch-jobs";
 import { loadCollectionSchedule, nextCollectionAt } from "@tayori/shared/collection-schedule";
@@ -28,7 +28,8 @@ interface SourceRow {
   id: string;
   normalized_url: string;
   ai_generation: number;
-  recommendation_mode: RecommendationMode;
+  scoring_enabled: number;
+  auto_summary: AutoSummaryMode;
   title: string;
   title_is_custom: number;
   interval_minutes: number;
@@ -495,7 +496,7 @@ async function collectArticles(
           generation,
         ),
     ];
-    if (source.recommendation_mode === "clef") writes.push(...statements);
+    if (source.scoring_enabled || source.auto_summary === "all") writes.push(...statements);
     else await db.batch(statements);
   }
   if (writes.length) {

@@ -21,9 +21,15 @@ export const CLEF_THRESHOLD_SQL =
   "COALESCE((SELECT CAST(value AS INTEGER) FROM app_state WHERE key='clef_threshold'), 70)";
 export const MAX_INTEREST_LENGTH = 500;
 export const ARTICLE_SCOPES = ["all", "recommended", "unread", "read-later", "starred"] as const;
-export const RECOMMENDATION_MODES = ["all", "clef"] as const;
-export const AUTO_SUMMARY_MODES = ["off", "recommended"] as const;
-export type RecommendationMode = (typeof RECOMMENDATION_MODES)[number];
+export const AUTO_SUMMARY_MODES = ["off", "all", "recommended"] as const;
+export const INTERESTS_REVISION_SQL =
+  "COALESCE((SELECT CAST(value AS INTEGER) FROM app_state WHERE key='interests_revision'),0)";
+/** Use aliases a (article) and s (source) for both private and public lists. */
+export const CURRENT_SCORE_SQL = `CASE WHEN a.score_revision = ${INTERESTS_REVISION_SQL}
+  AND EXISTS (SELECT 1 FROM app_state WHERE key='interests' AND value<>'')
+  AND a.recommendation IS NOT 'failed' THEN a.clef_score END`;
+export const RECOMMENDED_SQL = `s.status = 'active' AND s.scoring_enabled = 1
+  AND ${CURRENT_SCORE_SQL} >= ${CLEF_THRESHOLD_SQL} / 100.0`;
 export type AutoSummaryMode = (typeof AUTO_SUMMARY_MODES)[number];
 
 export type FeedFormat = "rss" | "atom" | "unknown";

@@ -19,6 +19,38 @@ function database() {
 const headers = { "Content-Type": "application/json", Origin: "http://localhost" };
 
 describe("subscription management API", () => {
+  it.each([
+    [{}, true, "recommended"],
+    [{ scoringEnabled: false }, false, "off"],
+    [{ scoringEnabled: false, autoSummary: "all" }, false, "all"],
+    [{ scoringEnabled: true, autoSummary: "off" }, true, "off"],
+    [{ scoringEnabled: true, autoSummary: "all" }, true, "all"],
+    [{ scoringEnabled: false, autoSummary: "recommended" }, false, null],
+  ] as const)(
+    "validates new source preferences %o before dispatch",
+    async (input, scoringEnabled, autoSummary) => {
+      const db = database();
+      const send = vi.fn();
+      try {
+        const response = await api.request(
+          "http://localhost/api/v1/sources",
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ url: "https://tayori.invalid/new", ...input }),
+          },
+          { DB: db.binding, JOBS: { send } } as unknown as Env,
+        );
+        expect(response.status).toBe(autoSummary ? 201 : 400);
+        if (autoSummary)
+          expect((await response.json()).data).toMatchObject({ scoringEnabled, autoSummary });
+        expect(send).toHaveBeenCalledTimes(autoSummary ? 1 : 0);
+      } finally {
+        db.sqlite.close();
+      }
+    },
+  );
+
   it("persists independent preferences, rejects unknown modes and never queues existing articles", async () => {
     const db = database();
     const env = { DB: db.binding } as Env;
@@ -27,23 +59,19 @@ describe("subscription management API", () => {
     const patch = (body: Record<string, unknown>) =>
       api.request(path + "/source", { method: "PATCH", headers, body: JSON.stringify(body) }, env);
     try {
-      expect(await list()).toMatchObject({ recommendationMode: "all", autoSummary: "off" });
-      expect((await patch({ recommendationMode: "clef" })).status).toBe(200);
-      expect(await list()).toMatchObject({ recommendationMode: "clef", autoSummary: "off" });
-      expect((await patch({ autoSummary: "all" })).status).toBe(400);
-      expect((await patch({ autoSummary: "recommended" })).status).toBe(200);
-      expect(await list()).toMatchObject({
-        recommendationMode: "clef",
-        autoSummary: "recommended",
-      });
-      expect((await patch({ recommendationMode: "all" })).status).toBe(200);
-      expect((await patch({ autoSummary: "recommended" })).status).toBe(400);
+      expect(await list()).toMatchObject({ scoringEnabled: true, autoSummary: "recommended" });
+      expect((await patch({ scoringEnabled: false })).status).toBe(200);
+      expect(await list()).toMatchObject({ scoringEnabled: false, autoSummary: "off" });
+      for (const scoringEnabled of [true, false]) {
+        for (const autoSummary of ["off", "all", "recommended"]) {
+          const valid = scoringEnabled || autoSummary !== "recommended";
+          expect((await patch({ scoringEnabled, autoSummary })).status).toBe(valid ? 200 : 400);
+          if (valid) expect(await list()).toMatchObject({ scoringEnabled, autoSummary });
+        }
+      }
       expect((await patch({ autoSummary: null })).status).toBe(400);
-      expect((await patch({ recommendationMode: "unknown" })).status).toBe(400);
-      expect(await list()).toMatchObject({
-        recommendationMode: "all",
-        autoSummary: "off",
-      });
+      expect((await patch({ scoringEnabled: "false" })).status).toBe(400);
+      expect(await list()).toMatchObject({ scoringEnabled: false, autoSummary: "all" });
       expect(db.sqlite.prepare("SELECT * FROM article_summaries").all()).toEqual([]);
     } finally {
       db.sqlite.close();
@@ -84,13 +112,15 @@ describe("subscription management API", () => {
       (await (await api.request(base + path, {}, env)).json()).data;
     try {
       db.sqlite.exec(
-        "UPDATE sources SET recommendation_mode='clef', auto_summary='recommended'; UPDATE articles SET recommendation='rejected',clef_score=0.45",
+        "UPDATE sources SET scoring_enabled=1, auto_summary='recommended'; UPDATE articles SET recommendation='rejected',clef_score=0.45",
       );
       expect(await get("settings/interests")).toEqual({ interests: "", thresholdPercent: 70 });
-      expect(await get("articles/article")).toMatchObject({ clefScore: 0.45 });
+      expect(await get("articles/article")).toMatchObject({ clefScore: null });
       expect(await get("articles?scope=recommended")).toEqual([]);
       for (const v of [-1, 101, 0.5, "0", null]) expect((await save(v)).status).toBe(400);
       expect((await get("settings/interests")).interests).toBe("");
+      db.sqlite.exec("INSERT INTO app_state(key,value) VALUES ('interests','RSS')");
+      expect(await get("articles/article")).toMatchObject({ clefScore: 0.45 });
       for (const v of [0, 45, 46, 100]) {
         expect((await save(v)).status).toBe(200);
         expect(await get("articles?scope=recommended")).toHaveLength(v <= 45 ? 1 : 0);
@@ -98,13 +128,21 @@ describe("subscription management API", () => {
       await save(undefined);
       expect((await get("settings/interests")).thresholdPercent).toBe(100);
       expect(await get("articles")).toMatchObject([{ clefScore: 0.45 }]);
+      await save(0);
+      db.sqlite.exec("UPDATE sources SET scoring_enabled=0,auto_summary='off'");
+      expect(await get("articles?scope=recommended")).toEqual([]);
+      db.sqlite.exec("UPDATE sources SET scoring_enabled=1");
+      expect(await get("articles?scope=recommended")).toHaveLength(1);
+      db.sqlite.exec("UPDATE app_state SET value='new' WHERE key='interests'");
+      expect(await get("articles?scope=recommended")).toEqual([]);
+      expect(await get("articles")).toMatchObject([{ clefScore: null }]);
       expect(db.sqlite.prepare("SELECT * FROM article_summaries").all()).toEqual([]);
     } finally {
       db.sqlite.close();
     }
   });
 
-  it("paginates recommendations by score, time and ID with unscored articles last", async () => {
+  it("paginates recommendations by score, time and ID excluding unscored articles", async () => {
     const db = database();
     const request = (query: string) =>
       api.request("http://localhost/api/v1/articles?limit=1&" + query, {}, {
@@ -112,6 +150,9 @@ describe("subscription management API", () => {
       } as Env);
     const ranked = "scope=recommended&sort=score";
     try {
+      db.sqlite.exec(
+        "INSERT INTO app_state(key,value) VALUES ('clef_threshold','0'),('interests','RSS')",
+      );
       for (const [id, score, at] of [
         ["a", 0.875, -2_208_988_800],
         ["b", 0.875, -2_208_988_800],
@@ -131,7 +172,7 @@ describe("subscription management API", () => {
           .run(id, id, "https://tayori.invalid/" + id, at, score);
       }
       let cursor: string | null = null;
-      for (const id of ["c", "b", "a", "d", "article", "e"]) {
+      for (const id of ["c", "b", "a", "d"]) {
         const page = await (await request(ranked + (cursor ? "&cursor=" + cursor : ""))).json();
         expect(page.data).toMatchObject([{ id }]);
         cursor = page.nextCursor;
@@ -160,10 +201,14 @@ describe("subscription management API", () => {
         ).json()
       ).data;
     try {
-      expect(await list("recommended")).toHaveLength(1);
-      db.sqlite.exec("UPDATE sources SET recommendation_mode='clef'");
+      expect(await list("recommended")).toHaveLength(0);
+      db.sqlite.exec(
+        "INSERT INTO app_state(key,value) VALUES ('interests','RSS'),('clef_threshold','0')",
+      );
       for (const status of [null, "failed", "rejected", "selected"]) {
-        db.sqlite.prepare("UPDATE articles SET recommendation=?").run(status);
+        db.sqlite
+          .prepare("UPDATE articles SET recommendation=?,clef_score=?")
+          .run(status, status === "selected" ? 0.7 : null);
         expect(await list("recommended")).toHaveLength(status === "selected" ? 1 : 0);
         expect(await list("all")).toHaveLength(1);
         expect(await list("starred")).toHaveLength(1);

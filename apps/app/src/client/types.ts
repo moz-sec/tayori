@@ -1,4 +1,4 @@
-import type { ARTICLE_SCOPES, AutoSummaryMode, RecommendationMode } from "@tayori/shared";
+import type { ARTICLE_SCOPES, AutoSummaryMode } from "@tayori/shared";
 
 export type Scope = (typeof ARTICLE_SCOPES)[number];
 
@@ -13,7 +13,7 @@ export interface Folder {
 export interface Source {
   id: string;
   generation: number;
-  recommendationMode: RecommendationMode;
+  scoringEnabled: boolean;
   autoSummary: AutoSummaryMode;
   siteUrl?: string | null;
   folderId: string | null;

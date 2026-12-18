@@ -81,6 +81,50 @@ describe("processSummarize", () => {
       neurons: 0,
     });
   });
+  it.each([
+    "UPDATE app_state SET value='other' WHERE key='interests'",
+    "INSERT INTO app_state VALUES ('clef_threshold','90')",
+    "INSERT INTO app_state VALUES ('ai_paused_until','2000000000')",
+  ])("rechecks recommended requests after fetching: %s", async (sql) => {
+    seed();
+    db.sqlite.exec(`
+      INSERT INTO app_state(key,value) VALUES ('interests','RSS');
+      UPDATE articles SET recommendation='selected',clef_score=0.8;
+      UPDATE article_summaries SET auto_generation=1,auto_content_hash='hash-1';
+    `);
+    const ai = { run: vi.fn() } as unknown as Ai;
+    const fetcher = vi.fn(async () => {
+      db.sqlite.exec(sql);
+      return new Response(page(paragraph), {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    });
+    await run(ai, fetcher);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(ai.run).not.toHaveBeenCalled();
+    expect(summaryRow().error_code).toBe("AUTO_SUMMARY_CANCELLED");
+    expect(reserved()).toBe(0);
+  });
+
+  it("summarizes once in all mode with scoring disabled and no interests", async () => {
+    seed();
+    db.sqlite.exec(`
+      UPDATE sources SET scoring_enabled=0,auto_summary='all';
+      UPDATE article_summaries SET auto_generation=(SELECT ai_generation FROM sources),auto_content_hash='hash-1';
+    `);
+    const ai = aiReturning({
+      response: "- 要点",
+      usage: { prompt_tokens: 1000, completion_tokens: 100 },
+    });
+    const inference = vi.spyOn(ai, "run");
+    const fetcher = htmlFetcher(page(paragraph));
+    await run(ai, fetcher);
+    await run(ai, fetcher, true);
+    expect(inference).toHaveBeenCalledOnce();
+    expect(summaryRow()).toMatchObject({ status: "done", summary: "- 要点" });
+    expect(reserved()).toBeCloseTo((1000 * 9091 + 100 * 27273) / 1e6);
+  });
+
   it("stores a finished summary and settles the reservation to the actual Neurons", async () => {
     seed();
     const ai = aiReturning({

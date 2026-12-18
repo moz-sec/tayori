@@ -66,7 +66,7 @@ export function InterestSettings({
         おすすめ
       </h2>
       <p className="tayori-settings-description">
-        「Clefで選別」を選んだすべての購読先に共通の設定です。新着記事のタイトルと説明を関心事項と一緒にClefに送ります。空欄にすると選別を停止します。
+        採点が有効な購読先の新着記事のタイトルと説明を、関心事項と一緒にClefに送ります。関心事項を変更すると以前のスコアは無効になります。空欄にすると採点を停止します。
       </p>
       {error && (
         <p role="alert" className="mt-3 text-error">
@@ -123,7 +123,7 @@ export function InterestSettings({
           </button>
           {saved && (
             <p role="status">
-              {draft ? "おすすめ設定を保存しました。" : "Clefによる選別を停止しました。"}
+              {draft ? "おすすめ設定を保存しました。" : "Clefによる採点を停止しました。"}
             </p>
           )}
         </form>

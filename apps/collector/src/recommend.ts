@@ -1,4 +1,10 @@
-import { CLEF_THRESHOLD_SQL, SUMMARY_QUEUE_RESERVATION, type QueueMessage } from "@tayori/shared";
+import {
+  INTERESTS_REVISION_SQL,
+  CLEF_THRESHOLD_SQL,
+  SUMMARY_QUEUE_RESERVATION,
+  type AutoSummaryMode,
+  type QueueMessage,
+} from "@tayori/shared";
 import { AUTO_NEURONS, AUTO_QUEUE_OPS, enqueueAutoSummaries } from "./summary/auto";
 import { isAiDailyLimitError } from "./summary/summarize";
 
@@ -15,22 +21,22 @@ const LEASE_SECONDS = 300;
 /** Inspect keys before inserting them, inside the same transaction as the article writes. */
 export async function storeWithRecommendations(
   env: Env,
-  source: { id: string; generation: number; ai_generation: number },
+  source: { id: string; generation: number; ai_generation: number; auto_summary: AutoSummaryMode },
   ids: string[],
   writes: D1PreparedStatement[],
   now: number,
 ) {
   const day = dayOf(now);
-  const [inserted] = await env.DB.batch<{ id: string }>([
+  const [inserted, , summary] = await env.DB.batch<{ id: string }>([
     env.DB.prepare(
       `WITH fresh AS (
          SELECT value AS id, CAST((row_number() OVER (ORDER BY key) - 1) / ? AS INTEGER) AS batch_no
          FROM json_each(?) incoming
          WHERE NOT EXISTS (SELECT 1 FROM item_keys k WHERE k.source_id=? AND k.key_hash=incoming.value)
        ), batches AS (SELECT json_group_array(id) AS ids FROM fresh GROUP BY batch_no)
-       INSERT INTO recommendation_jobs(id,source_id,ai_generation,article_ids,stage,lease_until,dispatch_after)
-       SELECT lower(hex(randomblob(16))),?,?,ids,'pending',0,? FROM batches
-       WHERE EXISTS (SELECT 1 FROM sources WHERE id=? AND generation=? AND status='active')
+       INSERT INTO recommendation_jobs(id,source_id,ai_generation,article_ids,stage,lease_until,dispatch_after,interests_revision)
+       SELECT lower(hex(randomblob(16))),?,?,ids,'pending',0,?,${INTERESTS_REVISION_SQL} FROM batches
+       WHERE EXISTS (SELECT 1 FROM sources WHERE id=? AND generation=? AND status='active' AND scoring_enabled=1)
          AND EXISTS (SELECT 1 FROM app_state WHERE key='interests' AND value<>'')
          AND NOT EXISTS (SELECT 1 FROM app_state WHERE key='ai_paused_until' AND CAST(value AS INTEGER)>?)
          AND NOT EXISTS (SELECT 1 FROM daily_usage WHERE day_utc=? AND
@@ -57,8 +63,33 @@ export async function storeWithRecommendations(
       day,
       SUMMARY_QUEUE_RESERVATION,
     ),
+    // All-mode reservations can proceed even when the larger Clef reservation cannot.
+    ...(source.auto_summary === "all"
+      ? [
+          env.DB.prepare(
+            `INSERT INTO recommendation_jobs(id,source_id,ai_generation,article_ids,stage,lease_until,dispatch_after)
+       SELECT lower(hex(randomblob(16))),?,?,json_group_array(value),'summary',0,?
+       FROM json_each(?) incoming
+       WHERE NOT EXISTS (SELECT 1 FROM item_keys k WHERE k.source_id=? AND k.key_hash=incoming.value)
+         AND EXISTS (SELECT 1 FROM sources WHERE id=? AND generation=? AND status='active' AND auto_summary='all')
+         AND NOT EXISTS (SELECT 1 FROM app_state WHERE key='ai_paused_until' AND CAST(value AS INTEGER)>?)
+       HAVING COUNT(*) > 0 RETURNING id`,
+          ).bind(
+            source.id,
+            source.ai_generation,
+            now + LEASE_SECONDS,
+            JSON.stringify(ids),
+            source.id,
+            source.id,
+            source.generation,
+            now,
+          ),
+        ]
+      : []),
     ...writes,
   ]);
+  if (source.auto_summary === "all" && summary.results.length)
+    await enqueueAutoSummaries(env, summary.results[0].id, now);
   if (inserted.results.length) await dispatch(env, inserted.results, day, now);
 }
 
@@ -121,17 +152,19 @@ type SavedJob = {
   reserved_day: string | null;
   lease_until: number;
   interests: string | null;
-  revision: string | null;
-  auto_summary: string | null;
+  revision: number;
+  interests_revision: number | null;
+  scoring_enabled: number;
+  auto_summary: AutoSummaryMode | null;
 };
 
 export async function processRecommendation(env: Env, { jobId }: Job) {
   const now = Math.floor(Date.now() / 1000);
   const day = dayOf(now);
   const job = await env.DB.prepare(
-    `SELECT j.*, s.auto_summary, (SELECT value FROM app_state WHERE key='interests') AS interests, (SELECT value FROM app_state WHERE key='interests_revision') AS revision
+    `SELECT j.*, s.scoring_enabled, s.auto_summary, (SELECT value FROM app_state WHERE key='interests') AS interests, ${INTERESTS_REVISION_SQL} AS revision
      FROM recommendation_jobs j LEFT JOIN sources s ON s.id=j.source_id AND s.ai_generation=j.ai_generation
-       AND s.status='active' AND s.recommendation_mode='clef' WHERE j.id=?`,
+       AND s.status='active' WHERE j.id=?`,
   )
     .bind(jobId)
     .first<SavedJob>();
@@ -148,7 +181,7 @@ export async function processRecommendation(env: Env, { jobId }: Job) {
     await enqueueAutoSummaries(env, jobId, now);
     return;
   }
-  if (!job.interests) {
+  if (!job.scoring_enabled || !job.interests || job.interests_revision !== job.revision) {
     await finish();
     return;
   }
@@ -156,7 +189,7 @@ export async function processRecommendation(env: Env, { jobId }: Job) {
     await env.DB.prepare(
       `SELECT a.id,a.title,a.summary_text,a.content_hash FROM articles a JOIN item_keys k ON a.id=k.id
        WHERE a.id IN (SELECT value FROM json_each(?)) AND k.source_id=?
-       AND a.recommendation IS NULL AND (a.expires_at>? OR a.starred=1 OR a.read_later=1)`,
+       AND a.version=1 AND a.recommendation IS NULL AND (a.expires_at>? OR a.starred=1 OR a.read_later=1)`,
     )
       .bind(job.article_ids, job.source_id, now)
       .all<Article>()
@@ -173,7 +206,7 @@ export async function processRecommendation(env: Env, { jobId }: Job) {
        WHERE id=? AND stage=? AND lease_until=? AND reserved_day IS ?
          AND EXISTS (SELECT 1 FROM sources WHERE id=source_id AND ai_generation=recommendation_jobs.ai_generation)
          AND EXISTS (SELECT 1 FROM app_state WHERE key='interests' AND value=?)
-         AND (SELECT value FROM app_state WHERE key='interests_revision') IS ?
+         AND ${INTERESTS_REVISION_SQL} IS ?
          AND NOT EXISTS (SELECT 1 FROM app_state WHERE key='ai_paused_until' AND CAST(value AS INTEGER)>?)
          AND COALESCE((SELECT reserved_ai_neurons FROM daily_usage WHERE day_utc=?),0)+?<=?`,
     ).bind(
@@ -260,13 +293,13 @@ export async function processRecommendation(env: Env, { jobId }: Job) {
   // Save decisions, settle once, and persist the selected-only handoff atomically.
   const [, , handoff] = await env.DB.batch([
     env.DB.prepare(
-      `UPDATE articles SET (recommendation, clef_score) = (
+      `UPDATE articles SET (recommendation, clef_score, score_revision) = (
          SELECT CASE WHEN score IS NULL THEN 'failed'
-                     WHEN score >= ${CLEF_THRESHOLD_SQL} / 100.0 THEN 'selected' ELSE 'rejected' END, score
+                     WHEN score >= ${CLEF_THRESHOLD_SQL} / 100.0 THEN 'selected' ELSE 'rejected' END, score, ${INTERESTS_REVISION_SQL}
          FROM (SELECT CASE WHEN articles.content_hash IS json_extract(d.value,'$.hash')
-         AND EXISTS (SELECT 1 FROM sources WHERE id=? AND ai_generation=? AND status='active')
+         AND EXISTS (SELECT 1 FROM sources WHERE id=? AND ai_generation=? AND status='active' AND scoring_enabled=1)
          AND EXISTS (SELECT 1 FROM app_state WHERE key='interests' AND value=?)
-         AND (SELECT value FROM app_state WHERE key='interests_revision') IS ?
+         AND ${INTERESTS_REVISION_SQL} IS ?
          THEN json_extract(d.value,'$.score') END AS score))
        FROM json_each(?) d WHERE articles.id=json_extract(d.value,'$.id')
          AND EXISTS (SELECT 1 FROM recommendation_jobs WHERE id=? AND owner=? AND stage='running')`,
