@@ -144,13 +144,18 @@ it("migrates legacy subscriptions without changing summaries or starting AI work
 });
 
 describe("automatic summaries", () => {
-  async function collect(count: number, mode: string, first = 0) {
+  async function collect(
+    count: number,
+    mode: string,
+    first = 0,
+    xml = feed(count, "Revision " + count, first),
+  ) {
     database.sqlite
       .prepare(
         "UPDATE sources SET auto_summary = ?, generation = generation + 1, next_fetch_at = 0",
       )
       .run(mode);
-    vi.stubGlobal("fetch", async () => new Response(feed(count, "Revision " + count, first)));
+    vi.stubGlobal("fetch", async () => new Response(xml));
     await deliver({ schemaVersion: 1, type: "tick", scheduledAt: now });
     await drain();
     now += HOUR;
@@ -230,7 +235,7 @@ describe("automatic summaries", () => {
     ).toBe("AUTO_SUMMARY_CANCELLED");
     expect(
       database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n,
-    ).toBe(1430);
+    ).toBe(11);
   });
 
   it("drops a waiting decision after the interests change", async () => {
@@ -247,10 +252,108 @@ describe("automatic summaries", () => {
       "INSERT INTO daily_usage(day_utc,reserved_ai_neurons) VALUES ('2026-10-18',3865)",
     );
     await collect(3, "all");
-    expect(dispatched().map((m) => m.type)).toEqual(["summarize"]);
+    // The summary took the remaining capacity after Clef passed its dispatch check.
+    expect(dispatched().map((m) => m.type)).toEqual(["summarize", "recommend"]);
+    await deliver(dispatched()[1]);
+    expect(env.AI.run).not.toHaveBeenCalled();
     expect(
       database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n,
     ).toBe(4000);
+  });
+
+  it.each([10, 11])(
+    "checks the same short request at dispatch and claim with %i Neurons left",
+    async (remaining) => {
+      enableClef();
+      database.sqlite
+        .prepare("INSERT INTO daily_usage(day_utc,reserved_ai_neurons) VALUES ('2026-10-18',?)")
+        .run(4000 - remaining);
+      const run = matchArticle();
+      await collect(1, "off");
+      expect(dispatched()).toHaveLength(remaining === 11 ? 1 : 0);
+      for (const job of dispatched()) await deliver(job);
+      expect(run).toHaveBeenCalledTimes(remaining === 11 ? 1 : 0);
+      expect(
+        database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n,
+      ).toBeCloseTo(remaining === 11 ? 3989 + 2.1818 : 3990);
+    },
+  );
+
+  it("skips only the oversized batch and keeps the short tail", async () => {
+    enableClef();
+    database.sqlite.exec(
+      "INSERT INTO daily_usage(day_utc,reserved_ai_neurons) VALUES ('2026-10-18',3980)",
+    );
+    await collect(9, "off");
+    expect(dispatched()).toHaveLength(1);
+    const run = matchArticle();
+    await deliver(dispatched()[0]);
+    expect(run).toHaveBeenCalledWith(
+      "@cf/cloudflare/clef",
+      expect.objectContaining({
+        state: expect.objectContaining({
+          articles: [expect.objectContaining({ title: "Revision 9 8" })],
+        }),
+      }),
+    );
+  });
+
+  it("counts UTF-8 request bytes after truncation and keeps the reservation without usage", async () => {
+    enableClef();
+    database.sqlite
+      .prepare("UPDATE app_state SET value=? WHERE key='interests'")
+      .run('クラウド "新機能"\n除外');
+    const xml = feed(8, "新".repeat(210)).replaceAll(
+      "</item>",
+      "<description>" + "話".repeat(550) + "</description></item>",
+    );
+    await collect(8, "off", 0, xml);
+    const usage = () =>
+      database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n;
+    let reserved;
+    const run = vi.fn(async (_model: string, _input: unknown) => {
+      reserved = usage();
+      return { answers: {} };
+    });
+    env.AI = { run } as unknown as Ai;
+    await deliver(dispatched()[0]);
+    expect(run).toHaveBeenCalledOnce();
+    expect(usage()).toBe(reserved);
+    const input = run.mock.calls[0][1];
+    expect(input).toMatchObject({
+      state: {
+        articles: Array(8).fill({ title: "新".repeat(200), description: "話".repeat(500) }),
+      },
+    });
+    expect(usage()).toBe(
+      Math.ceil(
+        (Math.ceil(new TextEncoder().encode(JSON.stringify(input)).length * 1.3) * 21818) / 1000000,
+      ),
+    );
+  });
+
+  it("charges actual usage even if it exceeds the estimate and blocks later automatic work", async () => {
+    enableClef();
+    database.sqlite.exec(
+      "INSERT INTO daily_usage(day_utc,reserved_ai_neurons) VALUES ('2026-10-18',3989)",
+    );
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    env.AI = {
+      run: vi.fn(async () => ({
+        answers: { item0: { type: "noul", noul: 1 } },
+        usage: { input_tokens: 1000 },
+      })),
+    } as unknown as Ai;
+    await collect(1, "recommended");
+    await deliver(dispatched()[0]);
+    expect(warning).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "clef_reservation_exceeded", inputTokens: 1000 }),
+    );
+    expect(
+      database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n,
+    ).toBeCloseTo(3989 + 21.818);
+    await collect(2, "recommended");
+    expect(dispatched()).toHaveLength(1);
   });
 
   it("recovers all-mode reservations exactly once without scoring", async () => {
@@ -441,17 +544,17 @@ describe("automatic summaries", () => {
     database.state.beforeQuery = () => {};
     const usage = () =>
       database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n;
-    expect(usage()).toBe(1430);
+    expect(usage()).toBe(11);
     await deliver(job, 2);
     expect(run).toHaveBeenCalledTimes(1);
-    expect(usage()).toBe(1430);
+    expect(usage()).toBe(11);
     now += HOUR;
     await deliver({ schemaVersion: 1, type: "tick", scheduledAt: now });
     expect(dispatched()[1]).toEqual(job);
     await deliver(job);
     await deliver(job);
     expect(run).toHaveBeenCalledTimes(2);
-    expect(usage()).toBeCloseTo(1430 + 137.1818);
+    expect(usage()).toBeCloseTo(11 + 137.1818);
     expect(dispatched().filter((m) => m.type === "summarize")).toHaveLength(1);
     expect(database.sqlite.prepare("SELECT * FROM recommendation_jobs").all()).toHaveLength(0);
   });

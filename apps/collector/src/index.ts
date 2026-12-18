@@ -500,13 +500,7 @@ async function collectArticles(
     else await db.batch(statements);
   }
   if (writes.length) {
-    await storeWithRecommendations(
-      env,
-      source,
-      changed.map(([id]) => id),
-      writes,
-      Math.floor(Date.now() / 1000),
-    );
+    await storeWithRecommendations(env, source, changed, writes, Math.floor(Date.now() / 1000));
   }
 }
 
