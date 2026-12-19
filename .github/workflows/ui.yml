@@ -1,0 +1,83 @@
+name: UI screenshots
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/app/src/**"
+      - "apps/app/public/**"
+      - "apps/app/index.html"
+      - "apps/app/package.json"
+      - "apps/app/*.config.ts"
+      - "apps/app/e2e/**"
+      - "!apps/app/e2e/reader.spec.ts"
+      - "packages/shared/**"
+      - "!**/*.test.ts"
+      - "migrations/**"
+      - "package*.json"
+      - ".github/workflows/ui.yml"
+      - "scripts/capture-ui.sh"
+      - "scripts/run-visual.sh"
+      - "scripts/ui.Dockerfile"
+      - "scripts/ui-report.mjs"
+
+env:
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+jobs:
+  screenshots:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: ui-screenshots-${{ github.event.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.BASE_SHA }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          path: head
+          persist-credentials: false
+      - name: Capture both revisions and publish the comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.number }}
+        run: |
+          image=$(docker build -q -f head/scripts/ui.Dockerfile head)
+          capture() {
+            echo "Capturing $1 ($2)" >&2
+            docker run --rm --shm-size=1g -v "$PWD/$1:/src:ro" "$image"
+          }
+          base=$(capture base "$BASE_SHA")
+          head=$(capture head "$HEAD_SHA")
+
+          # Bootstrap from Head only for the PR introducing the renderer.
+          renderer=base/scripts/ui-report.mjs
+          if [[ ! -f "$renderer" ]]; then renderer=head/scripts/ui-report.mjs; fi
+          html=$(printf '%s\n' "$base" "$head" | docker run -i --rm --network none \
+            -e BASE_SHA -e HEAD_SHA -v "$PWD/$renderer:/report.mjs:ro" "$image" node /report.mjs)
+          test -n "$html"
+          endpoint="repos/$GITHUB_REPOSITORY/pulls/$PR"
+          current=$(gh api "$endpoint" --jq .head.sha)
+          if [[ "$current" != "$HEAD_SHA" ]]; then
+            echo "::error::Head が変わったため登録を見送りました。最新の実行を確認してください。"
+            exit 1
+          fi
+          printf '%s' "$html" | gh api -X PUT "$endpoint/artifacts/ui-screenshots" \
+            -H 'X-GitHub-Api-Version: 2026-03-10' \
+            -f type=embedded_html -f commit_oid="$HEAD_SHA" -F body=@- --silent
+          current=$(gh api "$endpoint" --jq .head.sha)
+          if [[ "$current" != "$HEAD_SHA" ]]; then
+            echo "::error::登録中に Head が変わりました。登録したレポートは $HEAD_SHA 用です。最新の実行を確認してください。"
+            exit 1
+          fi
+          echo "ui-screenshots を登録しました。Base $BASE_SHA / Head $HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"

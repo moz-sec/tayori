@@ -10,6 +10,24 @@
 を使う。Preview collectorは `tayori-preview-db` と `tayori-preview-jobs` に接続する。Preview appのAccess認証値はCloudflareのPreviews Base
 secretsに登録する。mainの連続pushは同じconcurrencyグループで直列化し、古い実行をキャンセルして最新の状態を反映する。
 
+## PRの画面確認
+
+同じリポジトリから `main` に送ったPRで、画面に影響するファイルを変更すると、`UI screenshots` が次の処理を1ジョブで実行する。
+対象ファイルは[ワークフローの `paths`](../.github/workflows/ui.yml)で指定する。ForkからのPRでは実行しない。
+
+1. BaseとHeadを別々のコンテナで撮影する。アプリの依存関係は各コミットのものを使い、
+   撮影にはHeadのDockerイメージに含まれる共通のPlaywright、ブラウザー、テストを使う。コンテナにGitHubトークンは渡さない。
+2. ランナーがBase、Headの順に画像を集め、両コミットのSHAとともにネットワークを無効にした別のコンテナに渡す。
+   HTMLの生成にはBaseの `scripts/ui-report.mjs` を使う。Baseにこのファイルがない導入時だけHeadのものを使う。
+3. PRのHeadが撮影時と一致する場合だけ、HTMLを標準入力からGitHub CLIに渡し、
+   [REST API](https://docs.github.com/en/rest/pulls/artifacts)でPRの `ui-screenshots` を更新する。
+
+同じPRで新しい実行が始まると、古い実行をキャンセルする。比較レポートはActions Artifactsに保存しない。
+登録直後にもHeadを照合し、登録中に更新されていた場合はジョブを失敗として扱う。
+撮影失敗時はActionsのログで対象のSHAとエラーを確認する。撮影用テストではtrace、失敗画面、HTML診断レポートを保存しない。
+Headが変わって登録を見送った場合はジョブを失敗として扱う。最新のレポートがない場合は[ローカルで画面を確認する](08-development.md#画面の見た目の確認)。
+通常のCIでは引き続きブラウザーE2Eを実行し、失敗時のtraceなどを `browser-e2e-diagnostics` に保存する。
+
 ## タグリリースの設計
 
 Release ワークフローはタグ名を検証し、対象コミットが `origin/main` の履歴に含まれることを確認する。続いて Security ワークフローを再利用し、依存関係の監査と Semgrep を実行する。

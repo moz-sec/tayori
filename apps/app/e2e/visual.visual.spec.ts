@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 test.beforeEach(async ({ request, page }) => {
   const reset = await request.post("/__e2e/reset", {
@@ -12,23 +12,24 @@ test.beforeEach(async ({ request, page }) => {
   });
 });
 
-test.afterEach(async ({ page }, testInfo) => {
-  if (testInfo.status !== "passed") return;
-  await testInfo.attach("画面", {
-    body: await page.screenshot({ animations: "disabled", caret: "hide" }),
-    contentType: "image/png",
+async function capture(page: Page, name: string) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({
+    path: `../../output/playwright/visual/${name}.png`,
+    animations: "disabled",
+    caret: "hide",
   });
-});
+}
 
 test("記事一覧とサイドバーの表示", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await expect(page).toHaveScreenshot("reader-desktop.png");
+  await capture(page, "reader-desktop");
 });
 
 test("小さい画面の記事一覧", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   await expect(page.getByRole("button", { name: "サイドバーを開く" })).toBeVisible();
-  await expect(page).toHaveScreenshot("reader-mobile.png");
+  await capture(page, "reader-mobile");
 });
 
 for (const [device, width, height] of [
@@ -41,6 +42,6 @@ for (const [device, width, height] of [
     await page.getByRole("button", { name: "購読先やフォルダを追加" }).click();
     await page.getByRole("button", { name: "購読先を追加", exact: true }).click();
     await expect(page.getByLabel("新着記事の自動要約")).toHaveValue("recommended");
-    await expect(page).toHaveScreenshot(`source-create-${device}.png`);
+    await capture(page, `source-create-${device}`);
   });
 }
