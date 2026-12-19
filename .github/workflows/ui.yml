@@ -75,4 +75,9 @@ jobs:
           printf '%s' "$html" | gh api -X PUT "$endpoint/artifacts/ui-screenshots" \
             -H 'X-GitHub-Api-Version: 2026-03-10' \
             -f type=embedded_html -f commit_oid="$HEAD_SHA" -F body=@- --silent
+          current=$(gh api "$endpoint" --jq .head.sha)
+          if [[ "$current" != "$HEAD_SHA" ]]; then
+            echo "::error::登録中に Head が変わりました。登録したレポートは $HEAD_SHA 用です。最新の実行を確認してください。"
+            exit 1
+          fi
           echo "ui-screenshots を登録しました。Base $BASE_SHA / Head $HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"

@@ -149,6 +149,9 @@ ForkからのPRでは自動撮影を行わない。レポートがない場合�
 bash scripts/capture-ui.sh
 ```
 
+ローカルで失敗の原因を調べるときは、`VISUAL_DIAGNOSTICS=1 bash scripts/capture-ui.sh` を実行する。
+失敗時のtraceと画面が `output/playwright/visual-failures/` に残る。GitHub Actionsではこの設定を使わない。
+
 撮影した4枚のPNGは `output/playwright/visual/` に出力される。画像はGitにコミットしない。
 撮影にはE2Eのテストデータを使い、記事の日時表示を固定する。ブラウザーとフォントをそろえるため、
 CIでも同じLinux/amd64のコンテナを使う。撮影用のPlaywrightを更新するときは、
