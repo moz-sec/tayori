@@ -10,6 +10,7 @@ function requireHostname(name) {
   if (
     value.length > 253 ||
     labels.length < 2 ||
+    /^\d+$/.test(labels.at(-1)) ||
     labels.some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
   ) {
     throw new Error(`Set ${name} to a hostname without a scheme, port or path`);
