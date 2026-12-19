@@ -68,27 +68,11 @@ jobs:
       - name: Migrate D1 and deploy verified build
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          ACCESS_TEAM_DOMAIN: ${{ secrets.ACCESS_TEAM_DOMAIN }}
-          ACCESS_AUD: ${{ secrets.ACCESS_AUD }}
-          ALLOWED_EMAIL: ${{ secrets.ALLOWED_EMAIL }}
         run: |
           set -euo pipefail
           : "${CLOUDFLARE_API_TOKEN:?Missing production API token}"
-          : "${ACCESS_TEAM_DOMAIN:?Missing Access team domain}"
-          : "${ACCESS_AUD:?Missing Access audience}"
-          : "${ALLOWED_EMAIL:?Missing allowed email}"
-          TAYORI_SECRETS_FILE="$RUNNER_TEMP/tayori-secrets.json"
-          export TAYORI_SECRETS_FILE
-          trap 'rm -f "$TAYORI_SECRETS_FILE"' EXIT
-          node --input-type=module -e '
-            import { writeFileSync } from "node:fs";
-            const names = ["ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ALLOWED_EMAIL"];
-            writeFileSync(process.env.TAYORI_SECRETS_FILE,
-              JSON.stringify(Object.fromEntries(names.map(key => [key, process.env[key]]))),
-              { mode: 0o600 });
-          '
           npm run db:migrate:remote
-          npm exec --workspace @tayori/app -- cf deploy --prebuilt --force --secrets-file "$TAYORI_SECRETS_FILE" --tag "$RELEASE_TAG"
+          npm exec --workspace @tayori/app -- cf deploy --prebuilt --force --tag "$RELEASE_TAG"
           npm exec --workspace @tayori/collector -- cf deploy --prebuilt --force --tag "$RELEASE_TAG"
       - name: Record release result
         if: always()
