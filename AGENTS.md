@@ -8,7 +8,7 @@ Please provide all answers in Japanese.
   dependency of `@tayori/app`.
 - Continue to use the existing Playwright E2E tests for automated regression checks and CI.
 - When changing the UI, review the desktop and mobile screenshots in the PR's `ui-screenshots` artifact.
-  If publishing is unavailable, download the comparison from Actions Artifacts. For local review, follow
+  For fork PRs, failed uploads, or local review, follow
   [the Docker instructions](docs/08-development.md#画面の見た目の確認). Do not commit screenshots.
   CI captures both revisions for manual review and does not compare pixels.
 

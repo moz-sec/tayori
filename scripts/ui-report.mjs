@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const revisions = [
   ["base", "変更前", process.env.BASE_SHA],
@@ -60,7 +60,6 @@ for (const [screen, title] of screens) {
       <div class="compare">`;
     for (const [side, caption] of revisions) {
       const path = `${side}/output/playwright/visual/${name}`;
-      copyFileSync(path, `report/${side}-${name}`);
       html += `<img class="${side}" alt="${caption}の${title}（${size}）" src="data:image/png;base64,${readFileSync(path, "base64")}">`;
     }
     html += `<span class="divider" aria-hidden="true"></span>

@@ -21,6 +21,7 @@ env:
 
 jobs:
   capture:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     outputs:
@@ -47,21 +48,15 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: ui-screenshots-${{ github.run_attempt }}
-          path: report/
+          path: report/index.html
           if-no-files-found: error
-          retention-days: 7
-      - name: Link fallback for forks
-        if: github.event.pull_request.head.repo.full_name != github.repository
-        run: |
-          echo "Fork からの PR のため、[比較レポート](${{ steps.archive.outputs.artifact-url }}) を Actions Artifacts に7日間保存します。" >> "$GITHUB_STEP_SUMMARY"
+          retention-days: 1
 
   publish:
     needs: capture
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-26.04
     timeout-minutes: 5
-    outputs:
-      published: ${{ steps.publish.outputs.published }}
     permissions:
       actions: read
       pull-requests: write
@@ -82,21 +77,20 @@ jobs:
           endpoint="repos/$GITHUB_REPOSITORY/pulls/$PR"
           current=$(gh api "$endpoint" --jq .head.sha)
           if [[ "$current" != "$HEAD_SHA" ]]; then
-            echo "Head が変わったため登録を見送りました。比較レポートは Actions Artifacts に7日間残ります。" >> "$GITHUB_STEP_SUMMARY"
+            echo "Head が変わったため登録を見送りました。" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           gh api -X PUT "$endpoint/artifacts/ui-screenshots" -H 'X-GitHub-Api-Version: 2026-03-10' \
             -f type=embedded_html -f commit_oid="$HEAD_SHA" -F body=@report.html --silent
-          echo "published=true" >> "$GITHUB_OUTPUT"
           echo "[PR #$PR]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PR) の Artifacts に ui-screenshots を登録しました。Head $HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
       - if: steps.publish.outcome == 'failure'
         run: |
-          echo "::warning::PR Artifact の登録に失敗しました。Actions Artifacts の比較レポートを確認してください。"
-          echo "登録に失敗しました。[Actions Artifacts]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) から比較レポートを取得できます。" >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning::PR Artifact の登録に失敗しました。"
+          echo "登録に失敗しました。画面はローカルで bash scripts/capture-ui.sh を実行して確認できます。" >> "$GITHUB_STEP_SUMMARY"
 
   cleanup:
     needs: [capture, publish]
-    if: needs.publish.outputs.published == 'true'
+    if: always() && needs.capture.outputs.artifact-id != ''
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -108,5 +102,5 @@ jobs:
           ARTIFACT_ID: ${{ needs.capture.outputs.artifact-id }}
         run: |
           if ! gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"; then
-            echo "::warning::PR への登録は成功しましたが、Actions の一時ファイルを削除できませんでした。保存期限は7日間です。"
+            echo "::warning::Actions の一時ファイルを削除できませんでした。保存期限は1日です。"
           fi
