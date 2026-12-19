@@ -7,6 +7,7 @@ on:
       - ".github/workflows/preview.yml"
       - ".nvmrc"
       - "package-lock.json"
+      - "scripts/validate-app-env.mjs"
       - "apps/app/**"
       - "apps/collector/**"
       - "packages/shared/**"
@@ -28,6 +29,8 @@ jobs:
     env:
       CI: "true"
       TAYORI_PREVIEW_D1_DATABASE_ID: ${{ vars.TAYORI_PREVIEW_D1_DATABASE_ID }}
+      ACCESS_TEAM_DOMAIN: ${{ vars.ACCESS_TEAM_DOMAIN }}
+      ACCESS_AUD: ${{ vars.ACCESS_AUD }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -45,6 +48,7 @@ jobs:
           [[ "$TAYORI_PREVIEW_D1_DATABASE_ID" =~ ^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$ && "$TAYORI_PREVIEW_D1_DATABASE_ID" != '00000000-0000-0000-0000-000000000000' ]] || {
             echo 'Set preview variable TAYORI_PREVIEW_D1_DATABASE_ID'; exit 1;
           }
+          node scripts/validate-app-env.mjs preview
       - run: npm ci
       - run: npm run typecheck
       - run: npm test

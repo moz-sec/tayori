@@ -7,7 +7,8 @@
 
 `main` のappはCloudflare Workers Previewsとして `tayori-app` の下に配備し、Preview URLと本番Workerを分ける。D1は `tayori-preview-db` を使い、
 本番データを共有しない。collectorはQueue consumerとCron Triggerを使うためCloudflare Previewsでは実行できず、専用Worker `tayori-collector-preview`
-を使う。Preview collectorは `tayori-preview-db` と `tayori-preview-jobs` に接続する。本番とPreviewのAccess認証設定はWorkers Secretsで管理する。
+を使う。Preview collectorは `tayori-preview-db` と `tayori-preview-jobs` に接続する。
+本番とPreviewのAccess設定はGitHubの環境変数で管理し、許可メールアドレスだけをWorkers Secretに保存する。
 mainの連続pushは同じconcurrencyグループで直列化し、古い実行をキャンセルして最新の状態を反映する。
 
 ## PRの画面確認
@@ -214,34 +215,39 @@ GitHubリポジトリの **Settings → Environments** で `preview` と `produc
 | -------- | ------------------------------- | ----------------------------------------- |
 | Variable | `CLOUDFLARE_ACCOUNT_ID`         | CloudflareアカウントID                    |
 | Variable | `TAYORI_PREVIEW_D1_DATABASE_ID` | `tayori-preview-db`作成時に表示されたUUID |
+| Variable | `ACCESS_TEAM_DOMAIN`            | Accessのチームドメイン                    |
+| Variable | `ACCESS_AUD`                    | 対象のAccessアプリのAudience（AUD）タグ   |
 | Secret   | `CLOUDFLARE_API_TOKEN`          | プレビュー用API Token                     |
 
 Preview用の `DB` には `cloudflare.config.ts` のPreviewモードで `tayori-preview-db` を指定する。Preview URLにもCloudflare Accessを適用する。
 
 `production` Environmentには次を登録する。
 
-| 種別     | 名前                    | 値                                |
-| -------- | ----------------------- | --------------------------------- |
-| Variable | `CLOUDFLARE_ACCOUNT_ID` | CloudflareアカウントID            |
-| Variable | `TAYORI_D1_DATABASE_ID` | `tayori-db`作成時に表示されたUUID |
-| Secret   | `CLOUDFLARE_API_TOKEN`  | 本番用API Token                   |
+| 種別     | 名前                    | 値                                             |
+| -------- | ----------------------- | ---------------------------------------------- |
+| Variable | `CLOUDFLARE_ACCOUNT_ID` | CloudflareアカウントID                         |
+| Variable | `TAYORI_D1_DATABASE_ID` | `tayori-db`作成時に表示されたUUID              |
+| Variable | `ACCESS_TEAM_DOMAIN`    | Accessのチームドメイン                         |
+| Variable | `ACCESS_AUD`            | 対象のAccessアプリのAudience（AUD）タグ        |
+| Variable | `TAYORI_APP_HOSTNAME`   | 本番の公開ホスト名（例：`reader.example.com`） |
+| Secret   | `CLOUDFLARE_API_TOKEN`  | 本番用API Token                                |
 
 #### Cloudflare Accessの認証設定
 
-Cloudflare Dashboardで `tayori-app` を開き、次の3項目をWorkers Secretsに登録する。GitHub Actionsとローカルのデプロイコマンドは登録済みの値を引き継ぐ。
+GitHubの各Environmentで **Environment variables** に `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を登録する。
+`ACCESS_TEAM_DOMAIN` は `your-team.cloudflareaccess.com` のように、スキームやパスを付けずに指定する。
+`production` では `TAYORI_APP_HOSTNAME` も同じ形式で指定する。本番の配備時にこのホストで本番とPreviewの両方を有効にする。
 
-| 名前                 | 値                                                             |
-| -------------------- | -------------------------------------------------------------- |
-| `ACCESS_TEAM_DOMAIN` | Accessのチームドメイン（例：`your-team.cloudflareaccess.com`） |
-| `ACCESS_AUD`         | 対象のAccessアプリのAudience（AUD）タグ                        |
-| `ALLOWED_EMAIL`      | ログインを許可する本人のメールアドレス                         |
+配備時にAccessの2項目をWorkerのテキスト変数に反映する。変更後は対象の環境に再配備する。これらの値はActionsのログに表示されることがあるため、
+機密情報を設定しない。ローカルから本番に配備する場合も `.env.example` の変数をシェルに設定する。通常の開発やPRのビルドでは省略できる。
 
-- 本番では **Settings → Variables and Secrets** で種類をSecretにする。新規環境では初回リリースの前にWorkerを作成し、3項目を登録する。
-- Previewは本番のSecretsを引き継がない。**Settings → Previews Base** を有効にし、新しいPreview用に3項目を登録する。
-- Previews Baseの変更は作成済みのPreviewには反映されない。既存の `main` PreviewのSecretsも個別に更新する。
+ログインを許可するメールアドレスは、Cloudflare Dashboardで `tayori-app` の `ALLOWED_EMAIL` にSecretとして登録する。
 
-GitHub Secretsから移行するときは、本番とPreviewで登録内容を確認する。移行後のリリースでログインと記事一覧の取得を確認してから、
-GitHubの `production` Environmentにある上記3項目を削除する。旧ワークフローを含むタグを再実行すると、GitHub側の値で上書きされるか、削除済みなら配備に失敗する。
+- 本番では初回リリース前にWorkerを作成し、**Settings → Variables and Secrets** で登録する。
+- 新しいPreviewには **Settings → Previews Base** で登録する。既存の `main` Previewは個別に更新する。
+
+Workers Secretsから移行する場合は、先にGitHubの変数を登録する。配備後に本番とPreviewの両方でAccessの2項目がテキスト変数になり、
+ログインして記事を取得できることを確認する。Previews Baseに同名の古い設定が残っていれば、`ALLOWED_EMAIL` を残してAccessの2項目だけを削除する。
 
 ### 4. Workers Buildsとの二重配備を防ぐ
 
@@ -276,25 +282,13 @@ GitHub Settings → Environmentsで `production` を作成し、以下を登録�
 Rulesetsでmainへの直接pushとリリースタグの変更・削除を制限し、タグ作成者を管理する。これらのGitHub側設定の適用状況は未確認。手動承認を追加したい場合は、利用プランで対応するEnvironmentのrequired
 reviewersを設定する。
 
-- 種別: Variable
-  - 名前: CLOUDFLARE_ACCOUNT_ID
-  - 内容: 本番のCloudflareアカウントID
-
-- 種別: Variable
-  - 名前: TAYORI_D1_DATABASE_ID
-  - 内容: 本番D1のUUID。両Workerのビルドとmigrationで同じ値を利用
-
-- 種別: Secret
-  - 名前: CLOUDFLARE_API_TOKEN
-  - 内容: 対象アカウントに限定したWorkersデプロイ、D1 migration、Queue設定に必要な権限のトークン
-
-`preview` Environmentには `CLOUDFLARE_ACCOUNT_ID`、`TAYORI_PREVIEW_D1_DATABASE_ID`、`CLOUDFLARE_API_TOKEN` を登録する。
-`preview`で使用するAPI Tokenは本番用と分ける。
+[Cloudflare Accessの認証設定](#cloudflare-accessの認証設定)と直前の環境別の表を確認する。
+`CLOUDFLARE_API_TOKEN` は本番とPreviewで分け、対象アカウントのWorkersデプロイ、D1 migration、Queue設定に必要な権限に絞る。
 
 D1 `tayori-db`、Queue `tayori-jobs`、Accessアプリと本番の公開経路を事前に準備する。CDはD1/Queueの初期作成とAccessポリシー作成を行わない。
 appデプロイ後にcollectorのCron/Queue設定も反映されるので、収集開始可能な状態にしておく。監視ログ・トレースの本番設定も初回リリース前に確認する。
 
-本番用APIトークンはビルド後のデプロイ工程にだけ渡す。配備前に[Cloudflare Accessの認証設定](#cloudflare-accessの認証設定)を確認する。
+本番用APIトークンはビルド後のデプロイ工程にだけ渡す。
 タグとコミット、ジョブ結果はActions Summaryに残し、個々のWorkerの更新結果はログで確認する。
 
 設定と検査を終えた後、担当者が次のコマンドでリリースする。

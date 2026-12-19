@@ -25,7 +25,8 @@ tayori/
 - 本番用と検証用では DB と Queue を分ける。ただし、無料枠の使用量は合算される。Preview collectorにも毎時Cronを設定している。
 - app binding: DB、JOBS と静的アセット。collector binding: DB、JOBS。
 - collectorに公開HTTP経路は設けない。scheduledからのみtick投入。
-- 本番認証は`ALLOWED_EMAIL`、`ACCESS_TEAM_DOMAIN`、`ACCESS_AUD`を秘密として設定。JWT・秘密はGitに保存しない。
+- `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` はGitHubの環境変数に、本番の公開ホスト名は `production` の `TAYORI_APP_HOSTNAME` に設定する。
+  `ALLOWED_EMAIL` はWorkers Secretに登録する。[配備の設定](11-ci-cd.md#cloudflare-accessの認証設定)を参照。実際の値やJWTはGitに保存しない。
 - ローカル認証代替はローカルホスト向けに限定する。実環境での拒否ケースは未確認。
 - SQL migration、Worker設定、lockfileをGit管理。Terraformは初期必須にしない。
 
