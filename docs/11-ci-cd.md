@@ -16,13 +16,15 @@ secretsに登録する。mainの連続pushは同じconcurrencyグループで直
 `UI screenshots` がBaseとHeadをそれぞれチェックアウトし、Headの撮影手順で両方の画面を撮影する。
 撮影にはローカルのE2E環境を使う。画像の差分は自動判定しない。
 
-1. 撮影ジョブは両コミットのSHAと画像を含むHTMLと、個別のPNGをActions Artifactsに7日間保存する。
+1. 撮影ジョブは両コミットのSHAと画像を含むHTMLと、個別のPNGを登録ジョブに渡すため、Actions Artifactsに一時保存する。
 2. 同じリポジトリ内のPRでは、登録ジョブがHTMLを取得する。このジョブだけにPRへの書き込みを許可し、PRのコードは実行しない。
 3. 登録処理はPRごとに直列化する。登録直前にHeadのSHAを照合し、一致した場合だけ
    [REST API](https://docs.github.com/en/rest/pulls/artifacts)で `ui-screenshots` を更新し、撮影したHeadのSHAに紐付ける。
+4. 登録に成功したら、削除ジョブが今回の撮影ジョブから受け取ったIDを使って、Actions側の一時ファイルを削除する。
+   このジョブだけにActionsへの書き込みを許可する。
 
-ForkからのPRでは登録を省略する。登録に失敗した場合は警告を出す。
-どちらの場合も実行結果のサマリーから[比較レポート](08-development.md#画面の見た目の確認)を取得できる。
+ForkからのPRでは登録を省略する。登録を見送った場合や登録・削除に失敗した場合は、
+[比較レポート](08-development.md#画面の見た目の確認)をActions Artifactsに7日間残す。登録や削除に失敗した場合は警告を出す。
 通常のCIでは引き続きブラウザーE2Eを実行し、失敗時のtraceなどを `browser-e2e-diagnostics` に保存する。
 
 ## タグリリースの設計
