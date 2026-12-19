@@ -131,23 +131,20 @@ CIは型チェック・単体/結合テスト・ビルドに加えてChromiumの
 
 ### 画面の見た目の確認
 
-UIを変更したら、ローカルでPlaywrightを使って記事一覧のPC版とスマートフォン版の基準画像を更新する。CIでは画像を比較しない。
-撮影にはテスト用データを使い、記事の日時表示は固定する。
+UIを変更したら、PRの **Artifacts** タブで `ui-screenshots` を開く。記事一覧と購読先の追加画面について、
+PC版（1440×1000）とスマートフォン版（375×800）の画像を変更前後で見比べる。
+登録できなかった場合は、GitHub Actionsの **UI screenshots** の実行結果から
+`ui-screenshots-実行回数` をダウンロードし、展開して `index.html` を開く。
 
-ブラウザーとフォントをそろえるため、DockerのLinux/amd64環境で撮影する。リポジトリのルートで次のコマンドを実行する。
+ローカルで現在の画面を撮影するには、Dockerを起動し、リポジトリのルートで次のコマンドを実行する。
 
 ```sh
-docker run --rm --platform linux/amd64 --shm-size=1g \
-  -e CI=true -e TZ=UTC -v "$PWD:/workspace" \
-  --mount type=volume,destination=/workspace/node_modules -w /workspace \
-  mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f \
-  bash -lc 'npm install --prefix /tmp/node24 node@24.22.1 npm@12.2.1 && \
-    export PATH=/tmp/node24/node_modules/.bin:$PATH && npm ci && \
-    npm run test:visual --workspace @tayori/app -- --update-snapshots'
+bash scripts/capture-ui.sh
 ```
 
-両方の画像を確認し、差分が意図した変更だけであれば、更新した基準画像をUIの変更と一緒にコミットする。
-Playwrightを更新したときは、上記のコンテナイメージも対応するバージョンに更新し、基準画像を作り直す。
+撮影した4枚のPNGは `output/playwright/visual/` に出力される。画像はGitにコミットしない。
+撮影にはE2Eのテストデータを使い、記事の日時表示を固定する。ブラウザーとフォントをそろえるため、
+CIでも同じLinux/amd64のコンテナを使う。Playwrightを更新したら、スクリプト内のイメージのタグとダイジェストも更新する。
 
 ## 5. リリース手順
 

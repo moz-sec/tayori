@@ -1,0 +1,94 @@
+name: UI screenshots
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/app/**"
+      - "packages/shared/**"
+      - "migrations/**"
+      - "package*.json"
+      - ".github/workflows/ui.yml"
+      - "scripts/capture-ui.sh"
+      - "scripts/ui-report.mjs"
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+jobs:
+  capture:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    outputs:
+      artifact-id: ${{ steps.archive.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.BASE_SHA }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          path: head
+          persist-credentials: false
+      - name: Capture both revisions with the same scenarios
+        run: |
+          cp head/apps/app/e2e/visual.visual.spec.ts base/apps/app/e2e/
+          for revision in base head; do
+            (cd "$revision" && bash ../head/scripts/capture-ui.sh)
+          done
+          node head/scripts/ui-report.mjs
+      - id: archive
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ui-screenshots-${{ github.run_attempt }}
+          path: report/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Link comparison and screenshots
+        run: |
+          echo "[UI 比較レポートと画像](${{ steps.archive.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"
+          echo "Base $BASE_SHA / Head $HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${{ github.event.pull_request.head.repo.full_name != github.repository }}" == true ]]; then
+            echo "Fork からの PR のため Actions Artifacts にのみ保存しました。" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  publish:
+    needs: capture
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      pull-requests: write
+    concurrency:
+      group: ui-publish-${{ github.event.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Publish HTML without checking out or running PR code
+        id: publish
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.capture.outputs.artifact-id }}
+          PR: ${{ github.event.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > report.zip
+          unzip -p report.zip index.html > report.html
+          endpoint="repos/$GITHUB_REPOSITORY/pulls/$PR"
+          current=$(gh api "$endpoint" --jq .head.sha)
+          if [[ "$current" != "$HEAD_SHA" ]]; then
+            echo "Head が変わったため登録を見送りました。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api -X PUT "$endpoint/artifacts/ui-screenshots" -H 'X-GitHub-Api-Version: 2026-03-10' \
+            -f type=embedded_html -f commit_oid="$HEAD_SHA" -F body=@report.html --silent
+      - if: steps.publish.outcome == 'failure'
+        run: |
+          echo "::warning::PR Artifact の登録に失敗しました。Actions Artifacts の比較レポートを確認してください。"
+          echo "登録に失敗しました。[Actions Artifacts]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) から比較レポートを取得できます。" >> "$GITHUB_STEP_SUMMARY"

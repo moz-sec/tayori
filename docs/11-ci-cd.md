@@ -10,6 +10,21 @@
 を使う。Preview collectorは `tayori-preview-db` と `tayori-preview-jobs` に接続する。Preview appのAccess認証値はCloudflareのPreviews Base
 secretsに登録する。mainの連続pushは同じconcurrencyグループで直列化し、古い実行をキャンセルして最新の状態を反映する。
 
+## PRの画面確認
+
+`main` 宛てのPRでapp、共有コード、マイグレーション、依存関係、撮影処理を変更すると、
+`UI screenshots` がBaseとHeadをそれぞれチェックアウトし、Headの撮影手順で両方の画面を撮影する。
+撮影にはローカルのE2E環境を使う。画像の差分は自動判定しない。
+
+1. 撮影ジョブは両コミットのSHAと画像を含むHTMLと、個別のPNGをActions Artifactsに7日間保存する。
+2. 同じリポジトリ内のPRでは、登録ジョブがHTMLを取得する。このジョブだけにPRへの書き込みを許可し、PRのコードは実行しない。
+3. 登録処理はPRごとに直列化する。登録直前にHeadのSHAを照合し、一致した場合だけ
+   [REST API](https://docs.github.com/en/rest/pulls/artifacts)で `ui-screenshots` を更新し、撮影したHeadのSHAに紐付ける。
+
+ForkからのPRでは登録を省略する。登録に失敗した場合は警告を出す。
+どちらの場合も実行結果のサマリーから[比較レポート](08-development.md#画面の見た目の確認)を取得できる。
+通常のCIでは引き続きブラウザーE2Eを実行し、失敗時のtraceなどを `browser-e2e-diagnostics` に保存する。
+
 ## タグリリースの設計
 
 Release ワークフローはタグ名を検証し、対象コミットが `origin/main` の履歴に含まれることを確認する。続いて Security ワークフローを再利用し、依存関係の監査と Semgrep を実行する。
