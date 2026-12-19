@@ -26,6 +26,7 @@ export default defineConfig({
   ],
   webServer: {
     command: "npm run dev:e2e",
+    cwd: process.env.PLAYWRIGHT_APP_DIR,
     url: "http://127.0.0.1:4173/api/v1/health",
     reuseExistingServer: false,
     timeout: 90_000,

@@ -5,6 +5,9 @@ export default defineConfig({
   ...baseConfig,
   testMatch: "**/*.visual.spec.ts",
   testIgnore: [],
+  reporter: "list",
+  preserveOutput: "never",
+  use: { ...baseConfig.use, trace: "off", screenshot: "off", video: "off" },
   projects: [
     {
       name: "visual-chromium",

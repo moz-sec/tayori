@@ -15,13 +15,16 @@ secretsに登録する。mainの連続pushは同じconcurrencyグループで直
 同じリポジトリから `main` に送ったPRで、画面に影響するファイルを変更すると、`UI screenshots` が次の処理を1ジョブで実行する。
 対象ファイルは[ワークフローの `paths`](../.github/workflows/ui.yml)で指定する。ForkからのPRでは実行しない。
 
-1. BaseとHeadをチェックアウトし、Docker内でHeadの撮影手順を使って両方の画面を撮影する。コンテナにGitHubトークンは渡さない。
-2. 画像8枚と両コミットのSHAを埋め込んだHTMLを生成する。
+1. BaseとHeadを別々のコンテナで撮影する。アプリの依存関係は各コミットのものを使い、
+   撮影にはHeadのDockerイメージに含まれる共通のPlaywright、ブラウザー、テストを使う。コンテナにGitHubトークンは渡さない。
+2. ランナーがBase、Headの順に画像を集め、両コミットのSHAとともにネットワークを無効にした別のコンテナに渡す。
+   HTMLの生成にはBaseの `scripts/ui-report.mjs` を使う。Baseにこのファイルがない導入時だけHeadのものを使う。
 3. PRのHeadが撮影時と一致する場合だけ、HTMLを標準入力からGitHub CLIに渡し、
    [REST API](https://docs.github.com/en/rest/pulls/artifacts)でPRの `ui-screenshots` を更新する。
 
 同じPRで新しい実行が始まると、古い実行をキャンセルする。比較レポートはActions Artifactsに保存しない。
-PRにレポートがない場合は[ローカルで画面を確認する](08-development.md#画面の見た目の確認)。
+撮影失敗時はActionsのログで対象のSHAとエラーを確認する。撮影用テストではtrace、失敗画面、HTML診断レポートを保存しない。
+Headが変わって登録を見送った場合はジョブを失敗として扱う。最新のレポートがない場合は[ローカルで画面を確認する](08-development.md#画面の見た目の確認)。
 通常のCIでは引き続きブラウザーE2Eを実行し、失敗時のtraceなどを `browser-e2e-diagnostics` に保存する。
 
 ## タグリリースの設計

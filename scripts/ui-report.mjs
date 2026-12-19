@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
 
+const inputs = readFileSync(0, "utf8").trim().split("\n");
+if (inputs.length !== 2) throw new Error("Expected one set of images per revision");
+const images = { base: JSON.parse(inputs[0]), head: JSON.parse(inputs[1]) };
 const revisions = [
   ["base", "変更前", process.env.BASE_SHA],
   ["head", "変更後", process.env.HEAD_SHA],
@@ -58,8 +61,11 @@ for (const [screen, title] of screens) {
       <div class="labels"><span>変更前 50%</span><span>変更後 50%</span></div>
       <div class="compare">`;
     for (const [side, caption] of revisions) {
-      const path = `${side}/output/playwright/visual/${name}`;
-      html += `<img class="${side}" alt="${caption}の${title}（${size}）" src="data:image/png;base64,${readFileSync(path, "base64")}">`;
+      const png = images[side][name];
+      if (typeof png !== "string" || !/^iVBORw0KGgo[A-Za-z0-9+/]+=*$/.test(png)) {
+        throw new Error(`Missing or invalid image: ${side}/${name}`);
+      }
+      html += `<img class="${side}" alt="${caption}の${title}（${size}）" src="data:image/png;base64,${png}">`;
     }
     html += `<span class="divider" aria-hidden="true"></span>
       <input type="range" name="split" value="50" aria-label="${title}・${label}の変更前の表示割合"

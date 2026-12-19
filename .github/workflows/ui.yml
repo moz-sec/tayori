@@ -17,6 +17,7 @@ on:
       - "package*.json"
       - ".github/workflows/ui.yml"
       - "scripts/capture-ui.sh"
+      - "scripts/run-visual.sh"
       - "scripts/ui.Dockerfile"
       - "scripts/ui-report.mjs"
 
@@ -51,23 +52,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.number }}
         run: |
-          image=$(docker build -q - < head/scripts/ui.Dockerfile)
-          html=$(docker run --rm --shm-size=1g -e BASE_SHA -e HEAD_SHA \
-            -v "$PWD:/src:ro" "$image" bash -ec '
-              cp -R /src/base /src/head .
-              cp head/apps/app/e2e/visual.visual.spec.ts base/apps/app/e2e/
-              for revision in base head; do
-                (cd "$revision" && npm ci && npm run test:visual) >&2
-              done
-              node head/scripts/ui-report.mjs
-            ')
+          image=$(docker build -q -f head/scripts/ui.Dockerfile head)
+          capture() {
+            echo "Capturing $1 ($2)" >&2
+            docker run --rm --shm-size=1g -v "$PWD/$1:/src:ro" "$image"
+          }
+          base=$(capture base "$BASE_SHA")
+          head=$(capture head "$HEAD_SHA")
+
+          # Bootstrap from Head only for the PR introducing the renderer.
+          renderer=base/scripts/ui-report.mjs
+          if [[ ! -f "$renderer" ]]; then renderer=head/scripts/ui-report.mjs; fi
+          html=$(printf '%s\n' "$base" "$head" | docker run -i --rm --network none \
+            -e BASE_SHA -e HEAD_SHA -v "$PWD/$renderer:/report.mjs:ro" "$image" node /report.mjs)
           test -n "$html"
           endpoint="repos/$GITHUB_REPOSITORY/pulls/$PR"
           current=$(gh api "$endpoint" --jq .head.sha)
           if [[ "$current" != "$HEAD_SHA" ]]; then
-            echo "Head が変わったため登録を見送りました。" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+            echo "::error::Head が変わったため登録を見送りました。最新の実行を確認してください。"
+            exit 1
           fi
           printf '%s' "$html" | gh api -X PUT "$endpoint/artifacts/ui-screenshots" \
             -H 'X-GitHub-Api-Version: 2026-03-10' \
             -f type=embedded_html -f commit_oid="$HEAD_SHA" -F body=@- --silent
+          echo "ui-screenshots を登録しました。Base $BASE_SHA / Head $HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"

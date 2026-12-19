@@ -131,7 +131,11 @@ CIは型チェック・単体/結合テスト・ビルドに加えてChromiumの
 
 ### 画面の見た目の確認
 
-UIを変更したら、PRの **Artifacts** タブで `ui-screenshots` を開く。HTMLのソースが表示されたら、目のアイコンでプレビューに切り替える。
+GitHubのプロフィール画像から「Feature preview」を開き、「Pull Request Artifacts」で「Enable」を選ぶ。
+PRの **Artifacts** タブで `ui-screenshots` を開く。HTMLのソースが表示されたら、目のアイコンでプレビューに切り替える。
+比較する前に、レポートの「変更後」のSHAがPRの最新コミットと一致することを確認する。
+一致しない場合は、Actionsの「UI screenshots」で最新の実行結果を確認する。
+
 記事一覧と購読先の追加画面について、
 PC版（1440×1000）とスマートフォン版（375×800）の画像を変更前後で見比べる。
 画像の境界線を左右にドラッグすると、変更前（左）と変更後（右）の表示割合が変わる。
@@ -147,7 +151,8 @@ bash scripts/capture-ui.sh
 
 撮影した4枚のPNGは `output/playwright/visual/` に出力される。画像はGitにコミットしない。
 撮影にはE2Eのテストデータを使い、記事の日時表示を固定する。ブラウザーとフォントをそろえるため、
-CIでも同じLinux/amd64のコンテナを使う。Playwrightを更新したら、`scripts/ui.Dockerfile` のイメージのタグとダイジェストも更新する。
+CIでも同じLinux/amd64のコンテナを使う。撮影用のPlaywrightを更新するときは、
+`scripts/ui.Dockerfile` の `PLAYWRIGHT_VERSION` と、そのバージョンに対応するイメージのダイジェストを一緒に更新する。
 
 ## 5. リリース手順
 
