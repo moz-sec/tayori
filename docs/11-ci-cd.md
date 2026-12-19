@@ -12,18 +12,15 @@ secretsに登録する。mainの連続pushは同じconcurrencyグループで直
 
 ## PRの画面確認
 
-同じリポジトリ内で `main` を対象とするPRがapp、共有コード、マイグレーション、依存関係、撮影処理を変更すると、
-`UI screenshots` がBaseとHeadをそれぞれチェックアウトし、Headの撮影手順で両方の画面を撮影する。
-撮影にはローカルのE2E環境を使う。画像の差分は自動判定しない。
+同じリポジトリから `main` に送ったPRで、画面に影響するファイルを変更すると、`UI screenshots` が次の処理を1ジョブで実行する。
+対象ファイルは[ワークフローの `paths`](../.github/workflows/ui.yml)で指定する。ForkからのPRでは実行しない。
 
-1. 撮影ジョブは画像と両コミットのSHAを埋め込んだHTMLだけを、ジョブ間の受け渡しのためにActions Artifactsに一時保存する。
-2. 登録ジョブがHTMLを取得する。このジョブだけにPRへの書き込みを許可し、PRのコードは実行しない。
-3. 登録処理はPRごとに直列化する。登録直前にHeadのSHAを照合し、一致した場合だけ
-   [REST API](https://docs.github.com/en/rest/pulls/artifacts)で `ui-screenshots` を更新し、撮影したHeadのSHAに紐付ける。
-4. 登録の成否や見送りにかかわらず、削除ジョブが撮影ジョブから受け取ったIDで一時ファイルを削除する。
-   このジョブだけにActionsへの書き込みを許可する。削除できなかった場合に備え、一時ファイルの保存期限は1日に設定する。
+1. BaseとHeadをチェックアウトし、Docker内でHeadの撮影手順を使って両方の画面を撮影する。コンテナにGitHubトークンは渡さない。
+2. 画像8枚と両コミットのSHAを埋め込んだHTMLを生成する。
+3. PRのHeadが撮影時と一致する場合だけ、HTMLを標準入力からGitHub CLIに渡し、
+   [REST API](https://docs.github.com/en/rest/pulls/artifacts)でPRの `ui-screenshots` を更新する。
 
-ForkからのPRでは撮影から登録までをスキップする。登録や削除に失敗した場合は警告を出す。
+同じPRで新しい実行が始まると、古い実行をキャンセルする。比較レポートはActions Artifactsに保存しない。
 PRにレポートがない場合は[ローカルで画面を確認する](08-development.md#画面の見た目の確認)。
 通常のCIでは引き続きブラウザーE2Eを実行し、失敗時のtraceなどを `browser-e2e-diagnostics` に保存する。
 

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 const revisions = [
   ["base", "変更前", process.env.BASE_SHA],
@@ -13,7 +13,6 @@ const sizes = [
   ["mobile", "スマートフォン（375 × 800）"],
 ];
 
-mkdirSync("report", { recursive: true });
 let html = `<!doctype html>
 <html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>UI の変更前後</title>
@@ -81,4 +80,4 @@ for (const [screen, title] of screens) {
     html += "</div></form></section>";
   }
 }
-writeFileSync("report/index.html", html + "</html>\n");
+process.stdout.write(html + "</html>\n");

@@ -19,7 +19,6 @@ workflows:
         - 'actions/setup-python@v7.1.0'
     '.github/workflows/ui.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/upload-artifact@v7.0.2'
 dependencies:
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'

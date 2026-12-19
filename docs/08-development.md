@@ -147,7 +147,7 @@ bash scripts/capture-ui.sh
 
 撮影した4枚のPNGは `output/playwright/visual/` に出力される。画像はGitにコミットしない。
 撮影にはE2Eのテストデータを使い、記事の日時表示を固定する。ブラウザーとフォントをそろえるため、
-CIでも同じLinux/amd64のコンテナを使う。Playwrightを更新したら、スクリプト内のイメージのタグとダイジェストも更新する。
+CIでも同じLinux/amd64のコンテナを使う。Playwrightを更新したら、`scripts/ui.Dockerfile` のイメージのタグとダイジェストも更新する。
 
 ## 5. リリース手順
 
