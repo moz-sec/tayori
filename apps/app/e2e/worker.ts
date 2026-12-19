@@ -99,6 +99,14 @@ export default {
           "UPDATE articles SET recommendation='rejected', clef_score=0.69 WHERE id='article-55'",
         ),
       );
+      statements.push(
+        env.DB.prepare("INSERT INTO app_state(key,value) VALUES ('interests','クラウドの新機能')"),
+      );
+      if (url.searchParams.has("ranked"))
+        statements.push(
+          env.DB.prepare("UPDATE articles SET clef_score=COALESCE(clef_score,0.61)"),
+          env.DB.prepare("INSERT INTO app_state(key,value) VALUES ('clef_threshold','60')"),
+        );
       await env.DB.batch(statements);
       return Response.json({ ok: true });
     }

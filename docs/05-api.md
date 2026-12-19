@@ -39,11 +39,11 @@
   - 成功: 200
 
 - Method / Path: POST /sources
-  - 入力・役割: url, folderId, title optional
+  - 入力・役割: url, folderId, title, scoringEnabled, autoSummary（urlのみ必須）
   - 成功: 201（初回取得は非同期）
 
 - Method / Path: PATCH /sources/:id
-  - 入力・役割: url, folderId, title, recommendationMode, autoSummary, expectedGeneration（url指定時は必須）
+  - 入力・役割: url, folderId, title, scoringEnabled, autoSummary, expectedGeneration（url指定時は必須）
   - 成功: 200
 
 - Method / Path: DELETE /sources/:id
@@ -97,7 +97,7 @@
 
 `scope` には `all`、`recommended`（購読中のおすすめ記事）、`unread`、`read-later`、`starred` を指定します。
 並び順は `sort=newest`（新着順）が初期値です。`scope=recommended` のときだけ `sort=score`（Clefのスコアが高い順）を指定できます。
-同点の記事は新着順に並べ、スコアがない記事は末尾にまとめます。並び順を変更した場合は `cursor` を省略して先頭から取得してください。
+同点の記事は新着順に並べます。おすすめには採点が有効な購読先のうち、現在の関心事項で最低スコア以上を取得した記事だけを返します。並び順を変更した場合は `cursor` を省略して先頭から取得してください。
 フォルダを指定すると、その子孫にある購読先の記事も対象になります。`cursor` の順序キーは検証し、SQLに直接連結しません。
 
 `GET /status` の収集状態には次の値も含まれる。日時は ISO 8601 形式である。
@@ -183,10 +183,11 @@
 
 ## 購読先の更新
 
-`PATCH /sources/:id` は表示名、所属フォルダ、RSS / Atom URL、おすすめへの掲載、自動要約の対象を更新する。
-`recommendationMode` は `all`（すべて掲載、初期値）か `clef`（Clefで選別）、`autoSummary` は `off`（初期値）か `recommended` を指定する。
-`recommended` は `clef` の場合だけ指定でき、Clefが選んだ新着記事だけを自動で要約する。
-掲載方法を `all` に変更すると自動要約は `off` に戻る。それ以外の省略した設定は変わらない。
+`POST /sources`、一括インポートの各項目、`PATCH /sources/:id` で `scoringEnabled`（真偽値）と `autoSummary`（`off`、`all`、`recommended`）を指定できる。
+新規登録の初期値は `true` と `recommended`。`all` は全新着記事、`recommended` は最低スコア以上の新着記事を自動要約する。
+採点を無効にして `recommended` を明示すると `400 INVALID_AUTO_SUMMARY` を返す。
+採点の値が不正な場合や廃止した `recommendationMode` を送った場合は `400 INVALID_SCORING_ENABLED` を返す。
+更新時に省略した設定は維持する。ただし、採点を無効にして自動要約を省略した場合は、初期値または現在の値が `recommended` なら `off` に切り替える。
 
 URLは登録時と同じHTTP/HTTPS・公開先URLの検証と正規化を行い、別の購読先と正規化後のURLが重複する場合は
 `409 SOURCE_ALREADY_EXISTS` を返して変更しない。

@@ -23,7 +23,7 @@ export function articleEmptyState({
     return {
       title: "おすすめの記事はまだありません",
       description:
-        "購読先ごとに「おすすめへの掲載」を設定できます。選ばれなかった記事も「すべての記事」で読めます。",
+        "「設定」で関心事項を入力し、購読先でClefスコアリングを有効にすると、最低スコア以上の新着記事がここに表示されます。",
     };
   if (scope === "read-later")
     return {

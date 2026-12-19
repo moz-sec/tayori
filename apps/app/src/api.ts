@@ -5,10 +5,10 @@ import {
   MAX_INTEREST_LENGTH,
   ARTICLE_SCOPES,
   AUTO_SUMMARY_MODES,
-  RECOMMENDATION_MODES,
+  CURRENT_SCORE_SQL,
+  RECOMMENDED_SQL,
   SUMMARY_QUEUE_RESERVATION,
   type AutoSummaryMode,
-  type RecommendationMode,
   DEFAULT_RETENTION_DAYS,
   MAX_AI_NEURONS_PER_DAY,
   MAX_QUEUE_OPERATIONS_PER_DAY,
@@ -46,7 +46,7 @@ type SourceRow = {
   folder_id: string | null;
   title: string;
   title_is_custom: number;
-  recommendation_mode: RecommendationMode;
+  scoring_enabled: number;
   auto_summary: AutoSummaryMode;
   site_url: string | null;
   normalized_url: string;
@@ -327,7 +327,7 @@ api.get("/sources", async (c) => {
        WHERE a.read_at IS NULL AND (a.expires_at > ? OR a.starred = 1 OR a.read_later = 1)
        GROUP BY k.source_id
      )
-     SELECT s.id, s.generation, s.recommendation_mode, s.auto_summary, s.folder_id, s.title, s.site_url, s.normalized_url, s.status, s.interval_minutes,
+     SELECT s.id, s.generation, s.scoring_enabled, s.auto_summary, s.folder_id, s.title, s.site_url, s.normalized_url, s.status, s.interval_minutes,
        s.next_fetch_at, s.last_checked_at, s.last_success_at, s.last_error_code, s.consecutive_failures,
        COALESCE(u.unread_count, 0) AS unread_count
      FROM sources s LEFT JOIN unread u ON u.source_id = s.id
@@ -397,21 +397,7 @@ api.patch("/sources/:id", async (c) => {
   if (body.status !== undefined) throw new ApiError(400, "INVALID_SOURCE_STATUS");
   if (current.status === "archived") throw new ApiError(400, "USE_ARCHIVE_ENDPOINT");
   const title = body.title === undefined ? current.title : readName(body.title);
-  const recommendationMode =
-    body.recommendationMode === undefined ? current.recommendation_mode : body.recommendationMode;
-  const autoSummary =
-    body.autoSummary === undefined
-      ? recommendationMode === "clef"
-        ? current.auto_summary
-        : "off"
-      : body.autoSummary;
-  if (!RECOMMENDATION_MODES.some((mode) => mode === recommendationMode))
-    throw new ApiError(400, "INVALID_RECOMMENDATION_MODE");
-  if (
-    !AUTO_SUMMARY_MODES.some((mode) => mode === autoSummary) ||
-    (recommendationMode !== "clef" && autoSummary !== "off")
-  )
-    throw new ApiError(400, "INVALID_AUTO_SUMMARY");
+  const { scoringEnabled, autoSummary } = readAiSettings(body, current);
   const titleIsCustom = body.title === undefined ? current.title_is_custom : 1;
   const url = body.url === undefined ? current.normalized_url : readFeedUrl(body.url);
   if (url !== current.normalized_url) {
@@ -424,7 +410,7 @@ api.patch("/sources/:id", async (c) => {
       const [updated] = await c.env.DB.batch([
         c.env.DB.prepare(
           `UPDATE sources SET folder_id = ?, status = ?, title = ?, title_is_custom = ?,
-             recommendation_mode = ?, auto_summary = ?, normalized_url = ?, generation = generation + 1, etag = NULL, last_modified = NULL,
+             scoring_enabled = ?, auto_summary = ?, normalized_url = ?, generation = generation + 1, etag = NULL, last_modified = NULL,
              site_url = NULL, last_checked_at = NULL, last_success_at = NULL,
              consecutive_failures = 0, last_error_code = NULL, last_error_at = NULL,
              retry_not_before = NULL, next_fetch_at = ? WHERE id = ? AND generation = ?
@@ -434,7 +420,7 @@ api.patch("/sources/:id", async (c) => {
           current.status,
           title,
           titleIsCustom,
-          recommendationMode,
+          scoringEnabled,
           autoSummary,
           url,
           nextFetchAt,
@@ -456,14 +442,14 @@ api.patch("/sources/:id", async (c) => {
     await enqueueInitialFetch(c.env.DB, c.env.JOBS, id, current.generation + 1);
   } else {
     const updated = await c.env.DB.prepare(
-      "UPDATE sources SET folder_id = ?, status = ?, title = ?, title_is_custom = ?, recommendation_mode = ?, auto_summary = ?, generation = generation + 1 WHERE id = ? AND generation = ?",
+      "UPDATE sources SET folder_id = ?, status = ?, title = ?, title_is_custom = ?, scoring_enabled = ?, auto_summary = ?, generation = generation + 1 WHERE id = ? AND generation = ?",
     )
       .bind(
         folderId,
         current.status,
         title,
         titleIsCustom,
-        recommendationMode,
+        scoringEnabled,
         autoSummary,
         id,
         expectedGeneration,
@@ -570,11 +556,7 @@ api.get("/articles", async (c) => {
   const cursor = c.req.query("cursor") ? decodeCursor(c.req.query("cursor")!, byScore) : null;
   const where = ["(a.expires_at > ? OR a.starred = 1 OR a.read_later = 1)"];
   const values: Array<string | number | null> = [unixNow()];
-  if (scope === "recommended")
-    where.push(
-      `s.status = 'active' AND (s.recommendation_mode = 'all'
-        OR COALESCE(a.clef_score >= ${CLEF_THRESHOLD_SQL} / 100.0, a.recommendation = 'selected'))`,
-    );
+  if (scope === "recommended") where.push(RECOMMENDED_SQL);
   if (scope === "unread") where.push("a.read_at IS NULL");
   if (scope === "read-later") where.push("a.read_later = 1");
   if (scope === "starred") where.push("a.starred = 1");
@@ -589,9 +571,8 @@ api.get("/articles", async (c) => {
     ) SELECT id FROM descendants)`);
     values.push(folderId);
   }
-  // A missing score sorts below even a valid zero. Use the same key for pagination.
   const keys = ["COALESCE(a.published_at, a.first_seen_at)", "a.id"];
-  if (byScore) keys.unshift("COALESCE(a.clef_score, -1)");
+  if (byScore) keys.unshift("a.clef_score");
   if (cursor) {
     where.push(`(${keys.join(", ")}) < (${keys.map(() => "?").join(", ")})`);
     if (cursor.score !== undefined) values.push(cursor.score);
@@ -602,7 +583,7 @@ api.get("/articles", async (c) => {
     `SELECT a.id, s.id AS source_id, s.title AS source_title, a.title, a.url, a.author,
        a.summary_text, a.published_at, a.first_seen_at, a.expires_at, a.read_at,
        a.starred, a.read_later,
-       a.version, a.clef_score, sm.status AS summary_status
+       a.version, ${CURRENT_SCORE_SQL} AS clef_score, sm.status AS summary_status
      FROM articles a JOIN item_keys k ON k.id = a.id JOIN sources s ON s.id = k.source_id
      LEFT JOIN article_summaries sm ON sm.article_id = a.id
      WHERE ${where.join(" AND ")}
@@ -731,7 +712,7 @@ api.post("/articles/:id/summary", async (c) => {
     .prepare(
       `INSERT INTO article_summaries(article_id, status, requested_at) VALUES (?, 'queued', ?)
        ON CONFLICT(article_id) DO UPDATE SET status = 'queued', error_code = NULL, lease_until = NULL,
-         requested_at = excluded.requested_at, completed_at = NULL, auto_content_hash = NULL
+         requested_at = excluded.requested_at, completed_at = NULL, auto_content_hash = NULL, auto_generation = NULL
        WHERE ? = 0 AND (article_summaries.status = 'failed'
           OR (article_summaries.status = 'done' AND article_summaries.requested_at = ?)
           OR (article_summaries.status = 'running' AND article_summaries.lease_until <= ?)
@@ -856,9 +837,34 @@ api.doc("/openapi.json", {
 
 api.get("/docs", swaggerUI({ url: "/api/v1/openapi.json" }));
 
+function readAiSettings(body: Record<string, unknown>, current?: SourceRow) {
+  const enabled =
+    body.scoringEnabled === undefined
+      ? current
+        ? Boolean(current.scoring_enabled)
+        : true
+      : body.scoringEnabled;
+  if (typeof enabled !== "boolean" || "recommendationMode" in body)
+    throw new ApiError(400, "INVALID_SCORING_ENABLED");
+  const previous = current?.auto_summary ?? "recommended";
+  const autoSummary =
+    body.autoSummary === undefined
+      ? !enabled && previous === "recommended"
+        ? "off"
+        : previous
+      : body.autoSummary;
+  if (
+    !AUTO_SUMMARY_MODES.some((mode) => mode === autoSummary) ||
+    (!enabled && autoSummary === "recommended")
+  )
+    throw new ApiError(400, "INVALID_AUTO_SUMMARY");
+  return { scoringEnabled: Number(enabled), autoSummary };
+}
+
 /** Validates a new subscription and retains existing reading state through a stable source ID. */
 async function createSource(db: D1Database, input: unknown): Promise<SourceRow> {
   const body = asRecord(input);
+  const { scoringEnabled, autoSummary } = readAiSettings(body);
   const url = readFeedUrl(body.url);
   const folderId = body.folderId === undefined ? null : nullableId(body.folderId);
   if (folderId) await requireRow(db, "SELECT id FROM folders WHERE id = ?", folderId);
@@ -870,9 +876,9 @@ async function createSource(db: D1Database, input: unknown): Promise<SourceRow> 
   try {
     await db
       .prepare(
-        "INSERT INTO sources(id, kind, normalized_url, folder_id, title, title_is_custom, site_url, status, interval_minutes, next_fetch_at) VALUES (?, 'rss', ?, ?, ?, ?, ?, 'active', 60, unixepoch())",
+        "INSERT INTO sources(id, kind, normalized_url, folder_id, title, title_is_custom, site_url, status, interval_minutes, next_fetch_at, scoring_enabled, auto_summary) VALUES (?, 'rss', ?, ?, ?, ?, ?, 'active', 60, unixepoch(), ?, ?)",
       )
-      .bind(id, url, folderId, title, titleIsCustom, siteUrl)
+      .bind(id, url, folderId, title, titleIsCustom, siteUrl, scoringEnabled, autoSummary)
       .run();
   } catch (error) {
     if (isNormalizedUrlConflict(error)) throw new ApiError(409, "SOURCE_ALREADY_EXISTS");
@@ -957,7 +963,7 @@ async function loadArticle(db: D1Database, id: string): Promise<ArticleRow | nul
       `SELECT a.id, s.id AS source_id, s.title AS source_title, a.title, a.url, a.author,
        a.summary_text, a.published_at, a.first_seen_at, a.expires_at, a.read_at,
        a.starred, a.read_later,
-       a.version, a.clef_score, sm.status AS summary_status
+       a.version, ${CURRENT_SCORE_SQL} AS clef_score, sm.status AS summary_status
      FROM articles a JOIN item_keys k ON k.id = a.id JOIN sources s ON s.id = k.source_id
      LEFT JOIN article_summaries sm ON sm.article_id = a.id
      WHERE a.id = ? AND (a.expires_at > ? OR a.starred = 1 OR a.read_later = 1)`,
@@ -1048,7 +1054,7 @@ function sourceDto(row: SourceRow) {
   return {
     id: row.id,
     generation: row.generation,
-    recommendationMode: row.recommendation_mode,
+    scoringEnabled: Boolean(row.scoring_enabled),
     autoSummary: row.auto_summary,
     folderId: row.folder_id,
     title: row.title,
@@ -1161,7 +1167,7 @@ function encodeCursor(row: ArticleRow, byScore: boolean): string {
   const payload = JSON.stringify({
     at: row.published_at ?? row.first_seen_at,
     id: row.id,
-    score: byScore ? (row.clef_score ?? -1) : undefined,
+    score: byScore ? row.clef_score : undefined,
   });
   return btoa(String.fromCharCode(...new TextEncoder().encode(payload)))
     .replace(/\+/g, "-")
@@ -1179,8 +1185,7 @@ function decodeCursor(value: string, byScore: boolean) {
     const score = payload.score;
     if (
       byScore !== (score !== undefined) ||
-      (score !== undefined &&
-        (typeof score !== "number" || (score !== -1 && (score < 0 || score > 1))))
+      (score !== undefined && (typeof score !== "number" || score < 0 || score > 1))
     )
       throw new ApiError(400, "INVALID_CURSOR");
     return {

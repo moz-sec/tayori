@@ -30,3 +30,17 @@ test("小さい画面の記事一覧", async ({ page }) => {
   await expect(page.getByRole("button", { name: "サイドバーを開く" })).toBeVisible();
   await expect(page).toHaveScreenshot("reader-mobile.png");
 });
+
+for (const [device, width, height] of [
+  ["desktop", 1440, 1000],
+  ["mobile", 375, 800],
+] as const) {
+  test(`購読先の追加と採点設定 (${device})`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    if (device === "mobile") await page.getByRole("button", { name: "サイドバーを開く" }).click();
+    await page.getByRole("button", { name: "購読先やフォルダを追加" }).click();
+    await page.getByRole("button", { name: "購読先を追加", exact: true }).click();
+    await expect(page.getByLabel("新着記事の自動要約")).toHaveValue("recommended");
+    await expect(page).toHaveScreenshot(`source-create-${device}.png`);
+  });
+}

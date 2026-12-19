@@ -5,6 +5,7 @@ import {
   SUMMARY_QUEUED_TIMEOUT_SECONDS,
 } from "@tayori/shared";
 import { classifyD1QuotaError } from "@tayori/shared/d1-errors";
+import { AUTO_ELIGIBLE_SQL } from "./auto";
 import { extractReadability } from "./extract";
 import { fetchArticleHtml } from "./fetch-article";
 import { neuronsFor, summarize } from "./summarize";
@@ -71,6 +72,21 @@ export async function processSummarize(
       await fail("ARTICLE_CHANGED", 0);
       return log("failed", "ARTICLE_CHANGED");
     }
+    const stillEligible = async () =>
+      claimed.auto_content_hash === null ||
+      (await env.DB.prepare(
+        `SELECT 1 FROM article_summaries sm JOIN articles a ON sm.article_id=a.id
+       JOIN item_keys k ON k.id=a.id JOIN sources s ON s.id=k.source_id
+       WHERE sm.article_id=? AND sm.requested_at=? AND sm.status='running' AND sm.lease_until=?
+         AND sm.auto_content_hash=a.content_hash AND sm.auto_generation=s.ai_generation
+         AND ${AUTO_ELIGIBLE_SQL}`,
+      )
+        .bind(articleId, request.requestedAt, leaseUntil, now)
+        .first());
+    if (!(await stillEligible())) {
+      await fail("AUTO_SUMMARY_CANCELLED", 0);
+      return;
+    }
     const fetched = await fetchArticleHtml(article.url, deps.fetcher);
     if (!fetched.ok) {
       await fail(`FETCH_${fetched.reason.toUpperCase()}`, 0);
@@ -83,6 +99,10 @@ export async function processSummarize(
       return log("failed", code);
     }
 
+    if (!(await stillEligible())) {
+      await fail("AUTO_SUMMARY_CANCELLED", 0);
+      return;
+    }
     const result = await summarize(env.AI, extracted.text);
     if (!result.ok) {
       const neurons = result.usage ? neuronsFor(result.usage) : 0;
