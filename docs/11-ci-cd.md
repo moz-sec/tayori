@@ -11,6 +11,16 @@
 本番とPreviewのAccess設定はGitHubの環境変数で管理し、許可メールアドレスだけをWorkers Secretに保存する。
 mainの連続pushは同じconcurrencyグループで直列化し、古い実行をキャンセルして最新の状態を反映する。
 
+## PRタイトルの検証
+
+[PR title](../.github/workflows/pr-title.yml) は、ForkからのPRも含めて、作成、再オープン、追加のpush、タイトルや本文の編集時に実行する。
+タイトルの修正だけでビルドやE2Eテストを再実行せずに済むよう、CIとは別のワークフローにしている。
+トークンの権限はすべて無効にし、コードはチェックアウトしない。タイトルは環境変数からNode.jsで読み取り、シェルで評価しない。
+
+[PRタイトルの規約](08-development.md#prタイトルとマージ)に従って形式を検証する。変更内容が日本語で分かりやすく書かれているかはレビューで確認する。
+自動生成のPRにも同じ形式を適用する。Renovateでは `semanticCommits` を有効にする。
+Release Pleaseを導入する際は、既定の `chore(main): release 1.2.3` などの形式を使う。どちらも検証を省略しない。
+
 ## PRの画面確認
 
 同じリポジトリから `main` に送ったPRで、画面に影響するファイルを変更すると、`UI screenshots` が次の処理を1ジョブで実行する。
@@ -109,6 +119,10 @@ Dependabot の通常のバージョン更新設定は削除する。Renovate App
 は設定ファイルの削除だけでは無効にならないため、移行確認後に設定画面で別途停止する。
 
 ## 実行条件と合格基準
+
+- ワークフロー / ジョブ: PR title / Conventional Commits
+  - 条件: PRの作成、再オープン、追加のpush、編集
+  - 合格基準: 許可したtypeに任意のscopeと `!` が続き、半角コロンと半角スペースの後に変更内容がある
 
 - ワークフロー / ジョブ: CI / Workflow lockfile
   - 条件: main向けPR、手動

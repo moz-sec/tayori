@@ -1,3 +1,11 @@
+<!--
+タイトルは「fix(app): 記事の表示を修正する」の形式で書いてください。scope は省略できます。
+type は feat、fix、perf、refactor、docs、test、ci、build、chore、revert から選んでください。
+破壊的変更には「feat(api)!: 旧形式の応答を廃止する」のように ! を付けるか、本文末尾に空行を挟んで
+「BREAKING CHANGE: 変更内容と移行方法」を記載してください。
+Squash Merge の際は、コミット本文に既存の Co-authored-by トレーラーを残してください。
+-->
+
 ## 概要
 
 <!-- このPRでの対応内容の概要を記載してください。 -->
