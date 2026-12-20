@@ -204,7 +204,10 @@
 採点を無効にして `recommended` を明示すると `400 INVALID_AUTO_SUMMARY` を返す。
 採点の値が不正な場合や廃止した `recommendationMode` を送った場合は `400 INVALID_SCORING_ENABLED` を返す。
 更新時に省略した設定は維持する。ただし、採点を無効にして自動要約を省略した場合は、初期値または現在の値が `recommended` なら `off` に切り替える。
-`isPublic` は真偽値で、購読先の一覧と更新結果に含める。URL変更と同時に公開する場合や、クエリなどを含むURLを公開する場合は `400 INVALID_PUBLIC_FEED` を返す。
+`isPublic` は真偽値で、購読先の一覧と更新結果に含める。
+`isPublic: true` を送るときは、確認した購読先の `url` と `expectedGeneration` を指定する。
+D1の復元後は世代番号が同じでも別のURLを指すことがあるため、URLまたは世代番号が現在の値と異なる場合は `409 SOURCE_VERSION_CONFLICT` を返す。
+URLを省略した場合やクエリなどを含むURLを公開する場合は `400 INVALID_PUBLIC_FEED` を返す。
 URLを変更すると公開設定は非公開に戻る。
 
 URLは登録時と同じHTTP/HTTPS・公開先URLの検証と正規化を行い、別の購読先と正規化後のURLが重複する場合は

@@ -405,8 +405,12 @@ api.patch("/sources/:id", async (c) => {
   if (body.isPublic !== undefined && typeof body.isPublic !== "boolean")
     throw new ApiError(400, "INVALID_VISIBILITY");
   const isPublic = body.isPublic ?? current.is_public === 1;
-  if (body.isPublic === true && (url !== current.normalized_url || !canPublishUrl(url)))
-    throw new ApiError(400, "INVALID_PUBLIC_FEED");
+  if (body.isPublic === true) {
+    // A restored D1 snapshot can reuse a generation for a different feed.
+    if (body.url === undefined || !canPublishUrl(url))
+      throw new ApiError(400, "INVALID_PUBLIC_FEED");
+    if (url !== current.normalized_url) throw new ApiError(409, "SOURCE_VERSION_CONFLICT");
+  }
   if (url !== current.normalized_url) {
     const now = unixNow();
     const { storedValue } = await loadCollectionSchedule(c.env.DB);
@@ -449,7 +453,7 @@ api.patch("/sources/:id", async (c) => {
     await enqueueInitialFetch(c.env.DB, c.env.JOBS, id, current.generation + 1);
   } else {
     const updated = await c.env.DB.prepare(
-      "UPDATE sources SET folder_id = ?, status = ?, title = ?, title_is_custom = ?, scoring_enabled = ?, auto_summary = ?, is_public = ?, generation = generation + 1 WHERE id = ? AND generation = ?",
+      "UPDATE sources SET folder_id = ?, status = ?, title = ?, title_is_custom = ?, scoring_enabled = ?, auto_summary = ?, is_public = ?, generation = generation + 1 WHERE id = ? AND generation = ? AND normalized_url = ?",
     )
       .bind(
         folderId,
@@ -461,6 +465,7 @@ api.patch("/sources/:id", async (c) => {
         Number(isPublic),
         id,
         expectedGeneration,
+        current.normalized_url,
       )
       .run();
     if (!updated.meta.changes) throw new ApiError(409, "SOURCE_VERSION_CONFLICT");

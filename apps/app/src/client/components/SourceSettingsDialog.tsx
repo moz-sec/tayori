@@ -80,10 +80,12 @@ export function SourceSettingsDialog({
               method: "PATCH",
               body: JSON.stringify({
                 ...aiSettings,
-                isPublic: url.trim() === source.url && isPublic,
+                ...(isPublic !== source.isPublic && url.trim() === source.url ? { isPublic } : {}),
                 expectedGeneration: source.generation,
                 ...(title.trim() !== source.title ? { title: title.trim() } : {}),
-                ...(url.trim() !== source.url ? { url: url.trim() } : {}),
+                ...(url.trim() !== source.url || (isPublic && !source.isPublic)
+                  ? { url: url.trim() }
+                  : {}),
                 folderId: folderId || null,
               }),
             },

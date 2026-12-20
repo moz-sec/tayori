@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, it, expect, afterEach } from "vitest";
 import { sqliteD1 } from "../../collector/src/test/sqlite-d1";
 import { api } from "./api";
@@ -47,8 +48,18 @@ describe("public reader", () => {
     const { db, get, read, patch } = (fixture = setup());
     expect(await read("navigation")).toEqual({ folders: [], sources: [] });
     expect((await patch({ isPublic: 1 })).status).toBe(400);
-    expect((await patch({ isPublic: true }, "private")).status).toBe(400);
-    expect((await patch({ isPublic: true, expectedGeneration: 1 })).status).toBe(200);
+    expect(
+      (
+        await patch(
+          { isPublic: true, url: "https://example.org/?token=secret", expectedGeneration: 1 },
+          "private",
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (await patch({ isPublic: true, expectedGeneration: 1, url: "https://example.org/feed" }))
+        .status,
+    ).toBe(200);
     db.sqlite.exec("PRAGMA query_only=ON");
     expect(await read("navigation")).toEqual({
       folders: expect.arrayContaining([
@@ -98,9 +109,37 @@ describe("public reader", () => {
     expect((await read("articles?cursor=" + page.nextCursor)).data).toEqual([]);
     expect(await read("navigation")).toEqual({ folders: [], sources: [] });
   });
+  it("revokes restored approvals and rejects a stale URL even when generations match", async () => {
+    const { db, read, patch } = (fixture = setup());
+    db.sqlite.exec("UPDATE sources SET is_public=1 WHERE id='public'");
+    db.sqlite.exec(
+      readFileSync(new URL("../../../scripts/restore-d1-safety.sql", import.meta.url), "utf8"),
+    );
+    expect((await read("navigation")).sources).toEqual([]);
+    const approve = { isPublic: true, expectedGeneration: 2 };
+    expect((await patch(approve)).status).toBe(400);
+    expect((await patch({ ...approve, url: "https://example.org/other" })).status).toBe(409);
+    expect((await read("navigation")).sources).toEqual([]);
+    expect((await patch({ ...approve, url: "https://example.org/feed" })).status).toBe(200);
+    expect((await read("navigation")).sources).toHaveLength(1);
+  });
+
+  it("keeps a subscription private after an older app archives and reactivates it", async () => {
+    const { db, read } = (fixture = setup());
+    db.sqlite.exec(`
+      UPDATE sources SET is_public=1 WHERE id='public';
+      UPDATE sources SET status='archived' WHERE id='public';
+      UPDATE sources SET status='active' WHERE id='public';
+    `);
+    expect((await read("navigation")).sources).toEqual([]);
+  });
+
   it("accepts the cursor returned for a 13-digit publication timestamp", async () => {
     const { db, get, read, patch } = (fixture = setup());
-    await patch({ isPublic: true });
+    expect(
+      (await patch({ isPublic: true, expectedGeneration: 1, url: "https://example.org/feed" }))
+        .status,
+    ).toBe(200);
     const seconds = Date.parse("+033659-01-01T00:00:00Z") / 1000;
     db.sqlite.prepare("UPDATE articles SET published_at=? WHERE id='a'").run(seconds);
     const first = await read("articles?limit=1");
@@ -163,7 +202,10 @@ describe("public reader", () => {
   });
   it("withholds unsafe links and stale summaries, and resets visibility after a URL change", async () => {
     const { db, get, read, patch } = (fixture = setup());
-    await patch({ isPublic: true });
+    expect(
+      (await patch({ isPublic: true, expectedGeneration: 1, url: "https://example.org/feed" }))
+        .status,
+    ).toBe(200);
     db.sqlite.exec("UPDATE articles SET content_hash='changed' WHERE id='a'");
     expect((await read("articles/a")).data.summary).toBeNull();
     for (const link of [
@@ -177,7 +219,10 @@ describe("public reader", () => {
     }
     db.sqlite.exec("UPDATE sources SET normalized_url='https://example.org/new' WHERE id='public'");
     expect((await read("navigation")).sources).toEqual([]);
-    await patch({ isPublic: true });
+    expect(
+      (await patch({ isPublic: true, expectedGeneration: 2, url: "https://example.org/new" }))
+        .status,
+    ).toBe(200);
     expect((await read("articles")).data).toEqual([]);
   });
 });

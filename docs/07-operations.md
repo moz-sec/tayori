@@ -222,11 +222,14 @@ Workers Paid では 30 日間保持される。詳細は [Time Travel](https://d
 障害や誤操作が発生した場合は、履歴の保持期間内で正常だった時点を特定し、Time Travel で復元する。復元は対象 DB を上書きし、
 進行中のクエリとトランザクションを中断する。復元後は指定時点以降の変更が失われる。実 D1 での復元演習の実施状況と復旧時間は未確認である。
 
-1. アプリへの書き込み、定期収集、Queue の producer と consumer を停止し、処理中の実行が終了したことを確認する。
+1. 公開APIを含むすべての読み書き、定期収集、Queue の producer と consumer を停止し、処理中の実行が終了したことを確認する。
+   復元前の設定画面を全端末で閉じ、未送信の変更や再送待ちのリクエストを破棄する。
    復元後に旧 Queue の fetch と tick のメッセージが流れないよう隔離する。
 2. 対象 DB と復元時点を確認し、[Time Travel の復元手順](https://developers.cloudflare.com/d1/reference/time-travel/#restore-a-database)に従って復元する。
    復元後に表示される復元前の bookmark を記録する。
-3. 収集と Queue を停止したまま `scripts/restore-d1-safety.sql` を対象 DB に適用する。復元された未完了ジョブを失敗扱いにし、購読先の generation を更新する。
+3. 停止したまま、復元先に `0009_public_sources.sql` まで適用済みであることを確認する。未適用なら先に必要なマイグレーションを適用する。
+   `scripts/restore-d1-safety.sql` で未完了ジョブを失敗扱いにし、全購読先を非公開に戻して generation を更新する。
+   `SELECT COUNT(*) FROM sources WHERE is_public = 1` が0件になることを確認する。失敗した場合は復旧作業が終わるまでアクセスを遮断する。
    復元時点以降のジョブは DB に含まれないため、generation の更新だけに頼らず旧 Queue の隔離を維持する。
 4. `PRAGMA quick_check` が `ok`、`PRAGMA foreign_key_check` の結果が空であることを確認する。購読先や記事の件数、既読・保存状態、必要な migration も確認する。
    `quick_check` は UNIQUE 制約とインデックスの内容の一致を検査しない。
@@ -235,7 +238,9 @@ Workers Paid では 30 日間保持される。詳細は [Time Travel](https://d
    変更をコミットし、後続のリリースタグが新 Queue 名を含むコミットを参照するようにする。
    collector の `JOBS` binding と Queue trigger の両方が新 Queue を指すことを確認する。定期収集が切り替え途中に再開しないよう、collector の scheduled trigger を一時的に無効にする。
 6. 両 Worker をデプロイし、アプリと collector の producer、および collector の consumer が新 Queue を参照していることを確認する。
-   新 Queue の配信とアプリへの書き込みを再開する。collector の scheduled trigger を元に戻して再デプロイし、定期収集を再開する。新しいジョブが処理されることを確認し、復元時点と検証結果を記録する。
+   本人用の経路だけを開き、購読設定を読み直す。世代番号が復元前と一致する場合もあるため、本人が現在も公開を希望する購読先のURLと掲載内容を確認し、個別に公開し直す。
+   公開対象に誤りがないことを確認してから公開経路を再開する。
+   新 Queue の配信を再開する。collector の scheduled trigger を元に戻して再デプロイし、定期収集を再開する。新しいジョブが処理されることを確認し、復元時点と検証結果を記録する。
 
 7 日を超える長期保管が必要になった場合は、D1 の SQL を非公開の R2 バケットに定期退避する方法を検討する。[Cloudflare の Workflows による実装例](https://developers.cloudflare.com/workflows/examples/backup-d1/)を参照し、
 保持期間、アクセス制御、監視、費用、復元演習を検討する。R2 への自動退避は実装・設定していない。

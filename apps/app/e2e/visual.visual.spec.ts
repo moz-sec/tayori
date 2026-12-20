@@ -47,7 +47,7 @@ for (const [device, width, height] of [
       (
         await request.patch("/api/v1/sources/seed-source", {
           headers,
-          data: { isPublic: true, expectedGeneration: 1 },
+          data: { isPublic: true, expectedGeneration: 1, url: "https://tayori.invalid/seed.xml" },
         })
       ).ok(),
     ).toBeTruthy();
