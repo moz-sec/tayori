@@ -1,0 +1,82 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "7ddca0f6025f12c4d821b05c7f2599d189b9baad",
+  "draft": true,
+  "packages": {
+    ".": {
+      "release-type": "node",
+      "include-component-in-tag": false,
+      "bump-minor-pre-major": true,
+      "changelog-sections": [
+        {
+          "type": "feat",
+          "section": "新機能"
+        },
+        {
+          "type": "fix",
+          "section": "不具合の修正"
+        },
+        {
+          "type": "perf",
+          "section": "性能改善"
+        },
+        {
+          "type": "revert",
+          "section": "変更の取り消し"
+        }
+      ],
+      "extra-files": [
+        {
+          "type": "json",
+          "path": "apps/app/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "package-lock.json",
+          "jsonpath": "$.packages['apps/app'].version"
+        },
+        {
+          "type": "json",
+          "path": "apps/app/package.json",
+          "jsonpath": "$.dependencies['@tayori/shared']"
+        },
+        {
+          "type": "json",
+          "path": "package-lock.json",
+          "jsonpath": "$.packages['apps/app'].dependencies['@tayori/shared']"
+        },
+        {
+          "type": "json",
+          "path": "apps/collector/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "package-lock.json",
+          "jsonpath": "$.packages['apps/collector'].version"
+        },
+        {
+          "type": "json",
+          "path": "apps/collector/package.json",
+          "jsonpath": "$.dependencies['@tayori/shared']"
+        },
+        {
+          "type": "json",
+          "path": "package-lock.json",
+          "jsonpath": "$.packages['apps/collector'].dependencies['@tayori/shared']"
+        },
+        {
+          "type": "json",
+          "path": "packages/shared/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "package-lock.json",
+          "jsonpath": "$.packages['packages/shared'].version"
+        }
+      ]
+    }
+  }
+}

@@ -62,3 +62,11 @@ Preserve this trailer when preparing a squash commit message.
 ## CodeRabbit Review
 
 After creating a pull request, review CodeRabbit feedback and make the corresponding changes.
+
+## Releases
+
+- Follow the [release procedure](docs/11-ci-cd.md#release-prとバージョン管理). Release Please manages one product version
+  for all workspaces. When adding a workspace or internal dependency, update the JSON paths in
+  `release-please-config.json` and run `node scripts/check-release-versions.mjs`.
+- Keep the Japanese PR title in the squash commit. Release Please uses it in the changelog.
+- Leave Release PR merges to the release manager. Do not move tags or publish drafts manually.

@@ -89,3 +89,30 @@ jobs:
             echo "Result: $RELEASE_STATUS"
             echo 'Deployment order: D1 migrations → app → collector. See step logs for individual results.'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish GitHub Release
+    needs: deploy
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the matching draft once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          releases=$(gh api --paginate "$api/releases?per_page=100")
+          id=$(jq -sr --arg tag "$RELEASE_TAG" --arg sha "$GITHUB_SHA" '
+            [.[][] | select(.tag_name == $tag)] |
+            if length > 1 then error("Duplicate releases")
+            elif length == 0 or (.[0].draft | not) then empty
+            elif .[0].target_commitish != $sha then error("Draft target differs from deployed commit")
+            else .[0].id end' <<< "$releases")
+          if [[ -n "$id" ]]; then
+            [[ "$(gh api "$api/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" == "$GITHUB_SHA" ]]
+            gh api --method PATCH "$api/releases/$id" -F draft=false --silent
+          fi

@@ -1,0 +1,53 @@
+name: Release Please
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-please-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment: release-please
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/create-github-app-token@v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+      - name: Check for an existing release and recover an untagged draft
+        id: check
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: bash scripts/tag-release.sh check
+      - name: Prepare draft for merged release PR
+        if: steps.check.outputs.create == 'true'
+        uses: googleapis/release-please-action@v5.0.4
+        with:
+          token: ${{ steps.app.outputs.token }}
+          skip-github-pull-request: true
+      - name: Tag the draft commit
+        if: steps.check.outputs.create == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: bash scripts/tag-release.sh
+      - name: Create or update release PR
+        uses: googleapis/release-please-action@v5.0.4
+        with:
+          token: ${{ steps.app.outputs.token }}
+          skip-github-release: true

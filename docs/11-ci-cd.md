@@ -19,7 +19,7 @@ mainの連続pushは同じconcurrencyグループで直列化し、古い実行�
 
 [PRタイトルの規約](08-development.md#prタイトルとマージ)に従って形式を検証する。変更内容が日本語で分かりやすく書かれているかはレビューで確認する。
 自動生成のPRにも同じ形式を適用する。Renovateでは `semanticCommits` を有効にする。
-Release Pleaseを導入する際は、既定の `chore(main): release 1.2.3` などの形式を使う。どちらも検証を省略しない。
+Release Pleaseでは既定の `chore(main): release 1.2.3` などの形式を使う。どちらも検証を省略しない。
 
 ## PRの画面確認
 
@@ -39,14 +39,39 @@ Release Pleaseを導入する際は、既定の `chore(main): release 1.2.3` な
 Headが変わって登録を見送った場合はジョブを失敗として扱う。最新のレポートがない場合は[ローカルで画面を確認する](08-development.md#画面の見た目の確認)。
 通常のCIでは引き続きブラウザーE2Eを実行し、失敗時のtraceなどを `browser-e2e-diagnostics` に保存する。
 
+## Release PRとバージョン管理
+
+[Release Please](../.github/workflows/release-please.yml) は `main` への push ごとに、前回のタグ以降のコミットを調べる。
+Squash Merge の件名には通常のPRのタイトルを使う。件名の日本語がそのまま変更履歴に載るため、利用者に何が変わるかを書く。
+導入時の起点は既存の `v0.3.0` とする。規約の導入前にマージした変更は件名から分類できないことがある。初回のレビューでは `v0.3.0` からの差分も確認する。
+
+- `feat` は「新機能」としてマイナーバージョンを上げる。
+- `fix`、`perf`、`revert` はそれぞれ「不具合の修正」「性能改善」「変更の取り消し」としてパッチバージョンを上げる。
+- `!` または `BREAKING CHANGE:` で示す破壊的変更は、0.x ではマイナー、1.0.0 以降はメジャーを上げる。複数の変更があれば最大の上げ幅を採用する。
+- 破壊的変更を伴わない `ci`、`build`、`chore`、`docs`、`refactor`、`test` は掲載しない。これらだけでは Release PR を作らない。
+
+[設定](../release-please-config.json)ではリポジトリのルートだけを Manifest Mode の対象とし、全ワークスペースで一つのバージョンを使う。
+Node 戦略がルートの `package.json` と lockfile を更新し、`extra-files` が各ワークスペースのバージョン、内部依存と対応する lockfile の項目を更新する。
+CI は `node scripts/check-release-versions.mjs` でマニフェストとの一致を検査する。自動生成の `CHANGELOG.md` は整形と Markdown lint の対象から外す。
+
 ## タグリリースの設計
+
+担当者が Release PR を手動でマージすると、Release Please が GitHub Release の下書きを作る。
+`draft` を有効にして公開を保留し、下書きの対象がマニフェストを更新したコミットと一致するときだけ GitHub App がタグを作る。
+既存のタグは移動しない。下書きの作成後に処理が止まった場合は、同じワークフローを再実行して下書きを再利用する。
+下書きの作成後にラベルの更新だけが失敗した場合は、下書きとタグを確認し、マージ済みの Release PR のラベルを
+`autorelease: pending` から `autorelease: tagged` に変更する。タグ作成後、Release Please はそのタグ以降の変更を次の Release PR にまとめる。
 
 Release ワークフローはタグ名を検証し、対象コミットが `origin/main` の履歴に含まれることを確認する。続いて Security ワークフローを再利用し、依存関係の監査と Semgrep を実行する。
 両方の検査に成功した場合だけ、production Environment で型チェック、テスト、ビルドを実行する。その後、D1 migration、app、collector の順に更新する。ビルド成果物は同じジョブ内で
 `cf deploy --prebuilt` に渡し、再ビルドしない。
 
-本番更新は共通concurrencyグループで直列化し、進行中のデプロイを新しいタグでキャンセルしない。待機中の実行は新しい実行で置換される場合があるため、タグは前のリリース結果を確認してから打つ。タグの付け直しは禁止し、
-失敗時は影響を確認して同じ実行を再実行するか修正タグを作る。
+デプロイ成功後、公開ジョブがタグと配備したコミットを照合し、該当する下書きだけを公開する。公開済みの場合や、手動タグに下書きがない場合は何もしない。
+検査やデプロイに失敗した場合は下書きを残す。Actions のログで D1 と各 Worker の更新状況を確認し、原因を取り除いてから失敗したジョブを再実行する。
+公開だけが失敗した場合は公開ジョブだけを再実行する。コードの修正が必要なら修正PRをマージし、新しいバージョンでリリースする。古い実行は再開しない。
+
+本番更新は共通の concurrency グループで直列化する。実行中の配備はキャンセルしないが、待機中の実行は新しい実行に置き換わることがある。
+次の Release PR をマージする前に前回の結果を確認する。
 
 D1 の変更は原則として旧 Worker と互換性のある追加変更に限る。ボード廃止の `0004_remove_boards.sql` は例外とし、[保守停止の手順](07-operations.md#ボード廃止前の確認)を実施する。
 既存の migration は編集せず、新しい SQL ファイルを追加する。migration または Worker の更新中に失敗すると、それまでに成功した更新は残る。複数の
@@ -153,7 +178,10 @@ Node.jsのバージョンは `.nvmrc`、実行環境は各ワークフローの�
 
 ## 権限と依存ツール
 
-- GITHUB_TOKENはcontents: readのみ。checkout後に認証情報を残さない。
+- `GITHUB_TOKEN` は原則 `contents: read` とし、公開ジョブだけに `contents: write` を付与する。公開ジョブではコードをチェックアウトしない。
+- `GITHUB_TOKEN` によるタグ作成では後続の push ワークフローが起動しない。
+  再利用可能なワークフローを main から直接呼ぶと、配備元をタグに限定する production の保護条件を満たせない。
+  そこで GitHub App のトークンで Release PR とタグを作り、PR の CI とタグの Release を起動する。
 - pull_requestを使用し、pull_request_targetでPRのコードを実行しない。PRのCIにSecretsは不要。本番の配備用APIトークンは `production` Environmentにのみ登録する。
 - Actionsは完全なコミットSHAで固定し、Renovateで週次の更新PRを作成する。自動マージは行わず、CIを確認して手動でマージする。
 - Actionが実行するコミットを`.github/workflows/actions.lock`で固定する。Workflowの`uses:`には完全なバージョンタグを記載する。Dependabotは週次の更新PRを作成し、
@@ -223,7 +251,7 @@ Queuesの読み書き・設定に必要な権限を付ける。プレビュー�
 GitHubリポジトリの **Settings → Environments** で `preview` と `production` を作成する。Environmentはworkflowごとではなく、配備先ごとに分ける。
 `production`のDeployment branchesを`v*`タグに限定する。
 
-アカウントIDとD1のIDは各環境の **Environment secrets** に登録する。Variablesから移行する場合は、同名のSecretを先に登録し、
+アカウントIDとD1のIDは preview と production の **Environment secrets** に登録する。Variablesから移行する場合は、同名のSecretを先に登録し、
 新しいワークフローで各環境への配備を確認してから旧Variablesを削除する。旧ワークフローを再実行すると、削除した変数を参照するため検査に失敗する。
 
 `preview` Environmentには次を登録する。
@@ -251,7 +279,7 @@ Preview用の `DB` には `cloudflare.config.ts` のPreviewモードで `tayori-
 
 #### Cloudflare Accessの認証設定
 
-GitHubの各Environmentで **Environment variables** に `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を登録する。
+preview と production の各 Environment で **Environment variables** に `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を登録する。
 `ACCESS_TEAM_DOMAIN` は `your-team.cloudflareaccess.com` のように、スキームやパスを付けずに指定する。
 `production` では `TAYORI_APP_HOSTNAME` も同じ形式で指定する。本番の配備時にこのホストで本番とPreviewの両方を有効にする。
 
@@ -293,6 +321,14 @@ npm audit --omit=dev --audit-level=high
 semgrep scan --config p/default --error --strict --metrics=off --disable-version-check apps packages
 ```
 
+## Release Please の準備
+
+1. このリポジトリだけに GitHub App をインストールする。Contents、Pull requests、Issues に読み書きを許可し、タグ作成、PRの更新、ラベルとコメントの管理に使う。
+2. `release-please` Environment を作り、対象を `main` ブランチに限定する。
+   Variable に `RELEASE_APP_CLIENT_ID`、Secret に `RELEASE_APP_PRIVATE_KEY` を登録する。
+   この環境には Cloudflare の認証情報を登録しない。Fork のPRからは呼び出さない。
+3. ルールセットで App に `v*` タグの作成を許可する。タグの更新・削除制限や main のレビュー要件は維持する。
+
 ## 本番Environmentの準備
 
 GitHub Settings → Environmentsで `production` を作成し、以下を登録する。Environmentのデプロイ対象は `v*` タグに限定する。
@@ -308,13 +344,7 @@ appデプロイ後にcollectorのCron/Queue設定も反映されるので、収�
 本番用APIトークンはビルド後のデプロイ工程にだけ渡す。
 タグとコミット、ジョブ結果はActions Summaryに残し、個々のWorkerの更新結果はログで確認する。
 
-設定と検査を終えた後、担当者が次のコマンドでリリースする。
-
-```sh
-git switch main
-git pull --ff-only
-git tag -a v0.1.0 -m 'Release v0.1.0'
-git push origin v0.1.0
-```
+設定と検査を終えたら、担当者が Release PR のバージョン、変更履歴、マイグレーションの内容と CI の結果を確認する。
+リリースする時点で Release PR を Squash Merge し、Release の実行結果と GitHub Release の公開を確認する。
 
 Securityの指摘が残っている間はリリースも停止する。npm audit と Semgrep はリリース時にも実行する。

@@ -13,6 +13,7 @@
     ".codex/**",
     ".yomiyasu/**",
     "skills-lock.json",
+    "CHANGELOG.md",
     "**/worker-configuration.d.ts"
   ]
 }
