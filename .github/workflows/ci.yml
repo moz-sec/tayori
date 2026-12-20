@@ -40,6 +40,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      - run: node scripts/check-release-versions.mjs
       - run: npm ci
       - run: npm run format:check
       - run: npm run lint
