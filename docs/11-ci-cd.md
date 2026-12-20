@@ -54,6 +54,24 @@ Squash Merge の件名には通常のPRのタイトルを使う。件名の日�
 Node 戦略がルートの `package.json` と lockfile を更新し、`extra-files` が各ワークスペースのバージョン、内部依存と対応する lockfile の項目を更新する。
 CI は `node scripts/check-release-versions.mjs` でマニフェストとの一致を検査する。自動生成の `CHANGELOG.md` は整形と Markdown lint の対象から外す。
 
+### 次のバージョンを手動で指定する
+
+0.x から正式版の `1.0.0` に移行する場合など、次のバージョンを指定したいときは
+[Release-As](https://github.com/googleapis/release-please#how-do-i-change-the-version-number) を使う。
+
+1. 通常の PR を `main` に Squash Merge するとき、件名には PR タイトルを残す。コミット本文の末尾に空行を挟んで `Release-As: 1.0.0` を追加する。
+   バージョンに `v` は付けない。PR の説明欄に書いた場合も、マージを確定する前にコミット本文にその行が残っていることを確認する。
+
+   ```text
+   chore: 正式版をリリースする
+
+   Release-As: 1.0.0
+   ```
+
+2. Release Please が作成または更新した Release PR で変更履歴を確認する。
+   マニフェスト、各 `package.json`、lockfile のバージョンが `1.0.0` にそろっていることも確認する。
+3. リリース担当者が Release PR を手動でマージする。`v1.0.0` タグは自動で作成される。バージョンの指定は今回限りで、次回からは通常の規則に従う。
+
 ## タグリリースの設計
 
 担当者が Release PR を手動でマージすると、Release Please が GitHub Release の下書きを作る。
