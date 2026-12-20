@@ -42,11 +42,11 @@ jobs:
     environment: production
     env:
       CI: "true"
-      TAYORI_D1_DATABASE_ID: ${{ vars.TAYORI_D1_DATABASE_ID }}
+      TAYORI_D1_DATABASE_ID: ${{ secrets.TAYORI_D1_DATABASE_ID }}
       ACCESS_TEAM_DOMAIN: ${{ vars.ACCESS_TEAM_DOMAIN }}
       ACCESS_AUD: ${{ vars.ACCESS_AUD }}
       TAYORI_APP_HOSTNAME: ${{ vars.TAYORI_APP_HOSTNAME }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       RELEASE_TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -59,10 +59,10 @@ jobs:
       - name: Validate production variables
         run: |
           [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-fA-F0-9]{32}$ ]] || {
-            echo 'Set production variable CLOUDFLARE_ACCOUNT_ID'; exit 1;
+            echo 'Set production secret CLOUDFLARE_ACCOUNT_ID'; exit 1;
           }
           [[ "$TAYORI_D1_DATABASE_ID" =~ ^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$ && "$TAYORI_D1_DATABASE_ID" != '00000000-0000-0000-0000-000000000000' ]] || {
-            echo 'Set production variable TAYORI_D1_DATABASE_ID'; exit 1;
+            echo 'Set production secret TAYORI_D1_DATABASE_ID'; exit 1;
           }
           node scripts/validate-app-env.mjs production
       - run: npm ci

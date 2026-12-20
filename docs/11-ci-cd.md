@@ -178,9 +178,9 @@ npm依存の管理は引き続き`package-lock.json`で行う。
 
 ### プレビューの初回準備
 
-プレビュー用の初回準備として、別D1 `tayori-preview-db` とQueue `tayori-preview-jobs` を作成し、プレビューD1 IDをGitHub Environment `preview` の
-`TAYORI_PREVIEW_D1_DATABASE_ID` に登録する。`CLOUDFLARE_ACCOUNT_ID` とプレビュー専用の `CLOUDFLARE_API_TOKEN` も `preview` Environment
-に登録する。トークンには対象アカウント内のWorkers Previews配備、Workersスクリプト配備、D1 migration、Queue設定に必要な権限を付与する。プレビューと本番の認証情報は分ける。
+プレビュー用の初回準備として、別D1 `tayori-preview-db` とQueue `tayori-preview-jobs` を作成し、プレビューD1 IDを `preview` のSecret
+`TAYORI_PREVIEW_D1_DATABASE_ID` に登録する。`CLOUDFLARE_ACCOUNT_ID` とプレビュー専用の `CLOUDFLARE_API_TOKEN` も同じ環境のSecretに登録する。
+トークンには対象アカウント内のWorkers Previews配備、Workersスクリプト配備、D1 migration、Queue設定に必要な権限を付与する。プレビューと本番の認証情報は分ける。
 プレビューQueueが収集処理を起動することを理解した上で、必要ならcollectorのスケジュールやフィード取得先をプレビュー向けに制限する。
 
 ## 初回セットアップ手順
@@ -209,12 +209,15 @@ Queuesの読み書き・設定に必要な権限を付ける。プレビュー�
 GitHubリポジトリの **Settings → Environments** で `preview` と `production` を作成する。Environmentはworkflowごとではなく、配備先ごとに分ける。
 `production`のDeployment branchesを`v*`タグに限定する。
 
+アカウントIDとD1のIDは各環境の **Environment secrets** に登録する。Variablesから移行する場合は、同名のSecretを先に登録し、
+新しいワークフローで各環境への配備を確認してから旧Variablesを削除する。旧ワークフローを再実行すると、削除した変数を参照するため検査に失敗する。
+
 `preview` Environmentには次を登録する。
 
 | 種別     | 名前                            | 値                                        |
 | -------- | ------------------------------- | ----------------------------------------- |
-| Variable | `CLOUDFLARE_ACCOUNT_ID`         | CloudflareアカウントID                    |
-| Variable | `TAYORI_PREVIEW_D1_DATABASE_ID` | `tayori-preview-db`作成時に表示されたUUID |
+| Secret   | `CLOUDFLARE_ACCOUNT_ID`         | CloudflareアカウントID                    |
+| Secret   | `TAYORI_PREVIEW_D1_DATABASE_ID` | `tayori-preview-db`作成時に表示されたUUID |
 | Variable | `ACCESS_TEAM_DOMAIN`            | Accessのチームドメイン                    |
 | Variable | `ACCESS_AUD`                    | 対象のAccessアプリのAudience（AUD）タグ   |
 | Secret   | `CLOUDFLARE_API_TOKEN`          | プレビュー用API Token                     |
@@ -225,8 +228,8 @@ Preview用の `DB` には `cloudflare.config.ts` のPreviewモードで `tayori-
 
 | 種別     | 名前                    | 値                                             |
 | -------- | ----------------------- | ---------------------------------------------- |
-| Variable | `CLOUDFLARE_ACCOUNT_ID` | CloudflareアカウントID                         |
-| Variable | `TAYORI_D1_DATABASE_ID` | `tayori-db`作成時に表示されたUUID              |
+| Secret   | `CLOUDFLARE_ACCOUNT_ID` | CloudflareアカウントID                         |
+| Secret   | `TAYORI_D1_DATABASE_ID` | `tayori-db`作成時に表示されたUUID              |
 | Variable | `ACCESS_TEAM_DOMAIN`    | Accessのチームドメイン                         |
 | Variable | `ACCESS_AUD`            | 対象のAccessアプリのAudience（AUD）タグ        |
 | Variable | `TAYORI_APP_HOSTNAME`   | 本番の公開ホスト名（例：`reader.example.com`） |
