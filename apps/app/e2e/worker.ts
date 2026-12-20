@@ -1,5 +1,4 @@
-import publicApi from "../src/public";
-import { api, type AppBindings } from "../src/api";
+import worker from "../src/index";
 
 const migrations = import.meta.glob<string>("../../../migrations/*.sql", {
   query: "?raw",
@@ -9,7 +8,7 @@ const migrations = import.meta.glob<string>("../../../migrations/*.sql", {
 
 /** This entrypoint is selected exclusively by vite.e2e.config.ts. */
 export default {
-  async fetch(request: Request, env: AppBindings, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/__e2e/reset") {
       if (
@@ -107,15 +106,17 @@ export default {
           ),
         );
       }
+      statements.push(
+        env.DB.prepare("INSERT INTO app_state(key,value) VALUES ('interests','クラウドの新機能')"),
+      );
+      if (url.searchParams.has("ranked"))
+        statements.push(
+          env.DB.prepare("UPDATE articles SET clef_score=COALESCE(clef_score,0.61)"),
+          env.DB.prepare("INSERT INTO app_state(key,value) VALUES ('clef_threshold','60')"),
+        );
       await env.DB.batch(statements);
       return Response.json({ ok: true });
     }
-    if (url.pathname.startsWith("/api/public/"))
-      return publicApi.fetch(
-        request,
-        { DB: env.DB, PUBLIC_READS: { limit: async () => ({ success: true }) } },
-        ctx,
-      );
-    return api.fetch(request, env, ctx);
+    return worker.fetch(request, env, ctx);
   },
 };

@@ -5,7 +5,7 @@ test.beforeEach(async ({ request, page }) => {
     headers: { Origin: "http://127.0.0.1:4173" },
   });
   expect(reset.ok(), await reset.text()).toBeTruthy();
-  await page.goto("/");
+  await page.goto("/app");
   await expect(page.locator("article")).toHaveCount(50);
   await expect(page.getByRole("button", { name: "親フォルダを展開", exact: true })).toBeVisible();
   await expect(
@@ -37,10 +37,6 @@ test("共通の関心事項を保存し、おすすめと全記事を切り替�
   await expect(page).toHaveURL(/scope=recommended/);
   await page.reload();
   await expect(page.getByRole("heading", { name: "おすすめ", exact: true })).toBeVisible();
-  await expect(page.locator("article")).toHaveCount(50);
-  await page.getByRole("button", { name: "テスト購読の購読設定" }).click();
-  await page.getByLabel("おすすめへの掲載").selectOption("clef");
-  await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByText("おすすめの記事はまだありません")).toBeVisible();
   await settings.click();
   await threshold.fill("60");
@@ -53,7 +49,16 @@ test("共通の関心事項を保存し、おすすめと全記事を切り替�
   await expect(page.locator("article")).toHaveCount(50);
 });
 
-test("おすすめ全体をClefスコア順に並べ、追加読み込みと履歴移動でも順序を保つ", async ({ page }) => {
+test("おすすめ全体をClefスコア順に並べ、追加読み込みと履歴移動でも順序を保つ", async ({
+  page,
+  request,
+}) => {
+  expect(
+    (
+      await request.post("/__e2e/reset?ranked", { headers: { Origin: "http://127.0.0.1:4173" } })
+    ).ok(),
+  ).toBeTruthy();
+  await page.reload();
   const sort = page.getByLabel("おすすめの並び順");
   await expect(sort).toHaveCount(0);
   await page.getByRole("link", { name: "おすすめ", exact: true }).click();
@@ -149,6 +154,14 @@ test("購読の登録・編集・移動・確認付き解除と既存記事の�
   await create
     .getByLabel("RSS / Atom URL", { exact: true })
     .fill("https://tayori.invalid/added.xml");
+  const autoLabel = "新着記事の自動要約";
+  const scoringLabel = "Clefスコアリング";
+  await expect(create.getByLabel(scoringLabel)).toHaveValue("true");
+  await expect(create.getByLabel(autoLabel)).toHaveValue("recommended");
+  await create.getByLabel(scoringLabel).selectOption("false");
+  await expect(create.getByLabel(autoLabel)).toHaveValue("off");
+  await expect(create.locator('option[value="recommended"]')).toHaveJSProperty("disabled", true);
+  await create.getByLabel(autoLabel).selectOption("all");
   await create.getByPlaceholder("表示名（任意）").fill("追加購読");
   await create.getByRole("button", { name: "購読先を追加", exact: true }).click();
   await expect(page.getByText("購読先を追加しました。", { exact: true })).toBeVisible();
@@ -157,16 +170,21 @@ test("購読の登録・編集・移動・確認付き解除と既存記事の�
     .getByRole("button", { name: "閉じる" })
     .click();
   await expect(page.getByRole("button", { name: "追加購読の購読設定", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "追加購読の購読設定", exact: true }).click();
+  const added = page.getByRole("dialog", { name: "追加購読", exact: true });
+  await expect(added.getByLabel(scoringLabel)).toHaveValue("false");
+  await expect(added.getByLabel(autoLabel)).toHaveValue("all");
+  await added.getByRole("button", { name: "閉じる" }).click();
   await page.getByRole("button", { name: "テスト購読の購読設定", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "テスト購読", exact: true });
   await dialog.getByLabel("表示名", { exact: true }).fill("編集済み購読");
   await dialog
     .getByLabel("RSS / Atom URL", { exact: true })
     .fill("https://tayori.invalid/changed.xml");
-  const autoLabel = "Clefが選んだ新着記事を自動要約する";
-  await expect(dialog.getByLabel(autoLabel)).toHaveCount(0);
-  await dialog.getByLabel("おすすめへの掲載").selectOption("clef");
-  await dialog.getByLabel(autoLabel).check();
+  await dialog.getByLabel(autoLabel).selectOption("off");
+  await dialog.getByLabel(autoLabel).selectOption("all");
+  await dialog.getByLabel(scoringLabel).selectOption("false");
+  await expect(dialog.getByLabel(autoLabel)).toHaveValue("all");
   await dialog.getByRole("combobox", { name: "所属フォルダ", exact: true }).selectOption("other");
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await expect(dialog).not.toBeVisible();
@@ -175,10 +193,12 @@ test("購読の登録・編集・移動・確認付き解除と既存記事の�
   await expect(settings).toBeVisible();
   await settings.click();
   const edited = page.getByRole("dialog", { name: "編集済み購読", exact: true });
-  await expect(edited.getByLabel("おすすめへの掲載")).toHaveValue("clef");
-  await expect(edited.getByLabel(autoLabel)).toBeChecked();
-  await edited.getByLabel("おすすめへの掲載").selectOption("all");
-  await expect(edited.getByLabel(autoLabel)).toHaveCount(0);
+  await expect(edited.getByLabel(scoringLabel)).toHaveValue("false");
+  await expect(edited.getByLabel(autoLabel)).toHaveValue("all");
+  await edited.getByLabel(scoringLabel).selectOption("true");
+  await edited.getByLabel(autoLabel).selectOption("recommended");
+  await edited.getByLabel(scoringLabel).selectOption("false");
+  await expect(edited.getByLabel(autoLabel)).toHaveValue("off");
   await expect(edited.getByRole("combobox", { name: "所属フォルダ", exact: true })).toHaveValue(
     "other",
   );
@@ -541,7 +561,7 @@ test("画面復帰で別端末変更を反映しダイアログからフォー�
   await page.clock.install();
   await page.clock.fastForward(4_000);
   const other = await context.newPage();
-  await other.goto("/");
+  await other.goto("/app");
   await other.bringToFront();
   const update = await request.patch("/api/v1/sources/seed-source", {
     headers: { Origin: "http://127.0.0.1:4173" },
@@ -791,7 +811,7 @@ test("フォルダの一括要約は未依頼の読み込み済み記事だけ�
     submitted.push(url.pathname.split("/").at(-2)!);
     await route.fulfill({ status: 202, json: { data: { status: "queued" } } });
   });
-  await page.goto("/?folderId=parent");
+  await page.goto("/app?folderId=parent");
   await expect(page.locator("article")).toHaveCount(50);
   await page.getByRole("button", { name: "一括要約" }).click();
   await expect(page.getByRole("button", { name: "5件の要約を依頼" })).toBeVisible();
@@ -806,7 +826,7 @@ test("フォルダの一括要約は未依頼の読み込み済み記事だけ�
 });
 
 test("購読先で追加読み込みした記事を選択して一括要約を依頼できる", async ({ page }) => {
-  await page.goto("/?sourceId=seed-source");
+  await page.goto("/app?sourceId=seed-source");
   await page.getByRole("button", { name: "さらに読み込む" }).click();
   await expect(page.locator("article")).toHaveCount(55);
   await page.getByRole("checkbox", { name: "「テスト記事 53」を選択" }).check();
@@ -820,7 +840,7 @@ test("購読先で追加読み込みした記事を選択して一括要約を�
 });
 
 test("一括要約は依頼済みを除外し、日次上限で送信を止める", async ({ page }) => {
-  await page.goto("/?sourceId=seed-source");
+  await page.goto("/app?sourceId=seed-source");
   let calls = 0;
   await page.route("**/api/v1/articles/*/summary*", async (route) => {
     calls++;
@@ -837,7 +857,7 @@ test("一括要約は依頼済みを除外し、日次上限で送信を止め�
 });
 
 test("一括要約を中止すると送信中の記事までで止まる", async ({ page }) => {
-  await page.goto("/?folderId=child");
+  await page.goto("/app?folderId=child");
   let calls = 0;
   let resume!: () => void;
   const pause = new Promise<void>((resolve) => {
@@ -867,14 +887,13 @@ test("購読設定で公開した記事だけをログインなしで閲覧で�
   await expect(page.getByRole("dialog", { name: "テスト購読", exact: true })).toHaveCount(0);
   await settings.click();
   await expect(publish).toBeChecked();
-  await page.goto("/public");
-  await expect(page.getByRole("link", { name: "ログイン" })).toHaveAttribute(
-    "href",
-    "https://app.tayori.moz-sec.com/",
-  );
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "ログイン" })).toHaveAttribute("href", "/app");
   await expect(page.locator("article")).toHaveCount(30);
   await expect(page.getByText("未読", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "おすすめ" }).click();
+  await expect(page.getByText("表示できる記事はありません。")).toBeVisible();
+  await page.getByRole("button", { name: "すべての記事" }).click();
   await page.getByRole("combobox").selectOption("folderId=parent");
   await page.getByRole("button", { name: "さらに読み込む" }).click();
   await expect(page.locator("article")).toHaveCount(55);

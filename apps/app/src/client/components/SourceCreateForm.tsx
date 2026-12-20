@@ -1,3 +1,4 @@
+import { SourceAiSettings, defaultAiSettings } from "./SourceAiSettings";
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { formError, type FormError } from "../lib/form-error";
 import type { Folder } from "../types";
@@ -10,6 +11,7 @@ interface SourceCreateFormProps {
 
 /** Keeps a failed subscription's input and error together, including for keyboard users. */
 export function SourceCreateForm({ folders, onSubmit, onPendingChange }: SourceCreateFormProps) {
+  const [aiSettings, setAiSettings] = useState(defaultAiSettings);
   const formRef = useRef<HTMLFormElement>(null);
   const errorRef = useRef<HTMLParagraphElement>(null);
   const submitting = useRef(false);
@@ -61,6 +63,7 @@ export function SourceCreateForm({ folders, onSubmit, onPendingChange }: SourceC
     setMessage("");
     try {
       await onSubmit(event);
+      setAiSettings(defaultAiSettings);
       setMessage("購読先を追加しました。");
       if (!focusMoved) restoreFocusRef.current = focusTarget;
     } catch (cause) {
@@ -154,6 +157,7 @@ export function SourceCreateForm({ folders, onSubmit, onPendingChange }: SourceC
             ))}
           </select>
         </div>
+        <SourceAiSettings value={aiSettings} onChange={setAiSettings} />
         <button className="btn btn-primary" type="submit">
           {pending ? "購読先を追加中…" : "購読先を追加"}
         </button>

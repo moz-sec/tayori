@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { CLEF_THRESHOLD_SQL, DEFAULT_RETENTION_DAYS } from "@tayori/shared";
+import { CURRENT_SCORE_SQL, RECOMMENDED_SQL, DEFAULT_RETENTION_DAYS } from "@tayori/shared";
 import { canPublishUrl } from "./public-url";
 import type { PublicArticle, PublicNavigation, PublicPage } from "./public-types";
 
@@ -49,7 +49,7 @@ app.get("/api/public/navigation", async (c) => {
 type Row = Omit<PublicArticle, "publishedAt"> & { publishedAt: number | null; sortTime: number };
 // item_keys outlive articles. Bound the per-source index scan to the retention window.
 const columns = `SELECT a.id, a.title, a.url, s.title AS sourceTitle, a.published_at AS publishedAt,
-  COALESCE(a.published_at,a.first_seen_at) AS sortTime, a.clef_score AS clefScore, sm.summary
+  COALESCE(a.published_at,a.first_seen_at) AS sortTime, ${CURRENT_SCORE_SQL} AS clefScore, sm.summary
   FROM articles a JOIN item_keys k ON k.id=a.id JOIN sources s ON s.id=k.source_id
   LEFT JOIN article_summaries sm ON sm.article_id=a.id AND sm.status='done' AND sm.content_hash IS a.content_hash
   WHERE ${visible} AND k.first_seen_at > unixepoch() - ${DEFAULT_RETENTION_DAYS * 86400}
@@ -101,9 +101,7 @@ app.get("/api/public/articles", async (c) => {
     return c.json({ error: "INVALID_QUERY" }, 400);
   const params: (string | number)[] = [];
   let sql = columns;
-  if (scope === "recommended")
-    sql += ` AND (s.recommendation_mode='all' OR
-    COALESCE(a.clef_score >= ${CLEF_THRESHOLD_SQL}/100.0, a.recommendation='selected'))`;
+  if (scope === "recommended") sql += ` AND ${RECOMMENDED_SQL}`;
   if (sourceId) {
     sql += " AND s.id=?";
     params.push(sourceId);

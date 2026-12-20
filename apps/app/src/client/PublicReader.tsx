@@ -6,7 +6,6 @@ import { ArticleLink, ArticleMeta } from "./components/ArticleHeading";
 async function get<T>(path: string, signal: AbortSignal): Promise<T> {
   const response = await fetch("/api/public/" + path, {
     signal,
-    credentials: "omit",
     cache: "no-store",
   });
   if (!response.ok) throw new Error("Unavailable");
@@ -132,7 +131,7 @@ export function PublicReader() {
             <img src="/favicon.ico" width="28" height="28" alt="" />
             Tayori
           </h1>
-          <a className="btn btn-sm btn-ghost text-primary" href="https://app.tayori.moz-sec.com/">
+          <a className="btn btn-sm btn-ghost text-primary" href="/app">
             <LuLogIn aria-hidden />
             ログイン
           </a>

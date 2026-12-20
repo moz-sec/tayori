@@ -1,5 +1,5 @@
 import {
-  CLEF_THRESHOLD_SQL,
+  RECOMMENDED_SQL,
   MAX_AI_NEURONS_PER_DAY,
   MAX_QUEUE_OPERATIONS_PER_DAY,
   SUMMARY_NEURON_RESERVATION,
@@ -14,6 +14,11 @@ export const AUTO_QUEUE_OPS =
   Math.ceil((MAX_AI_NEURONS_PER_DAY - AUTO_NEURONS) / SUMMARY_NEURON_RESERVATION) *
     SUMMARY_QUEUE_RESERVATION;
 
+/** Both the reservation and the consumer must still match the source and article. */
+export const AUTO_ELIGIBLE_SQL = `s.status='active' AND
+  (s.auto_summary='all' OR (s.auto_summary='recommended' AND a.recommendation='selected' AND ${RECOMMENDED_SQL}))
+  AND NOT EXISTS (SELECT 1 FROM app_state WHERE key='ai_paused_until' AND CAST(value AS INTEGER)>?)`;
+
 /** Claim only new, unrequested articles. Never backfill requests skipped at the daily limit. */
 export async function enqueueAutoSummaries(
   env: { DB: D1Database; JOBS: Pick<Queue<QueueMessage>, "sendBatch"> },
@@ -24,17 +29,16 @@ export async function enqueueAutoSummaries(
   // D1 serializes this batch. changes() counts only the claims won in this transaction.
   const [claimed] = await env.DB.batch<{ article_id: string }>([
     env.DB.prepare(
-      `INSERT INTO article_summaries(article_id, status, requested_at, auto_content_hash)
-       SELECT a.id, 'queued', ?, a.content_hash FROM recommendation_jobs j
+      `INSERT INTO article_summaries(article_id, status, requested_at, auto_content_hash, auto_generation)
+       SELECT a.id, 'queued', ?, a.content_hash, s.ai_generation FROM recommendation_jobs j
        JOIN sources s ON s.id = j.source_id AND s.ai_generation = j.ai_generation
        JOIN json_each(j.article_ids) incoming
        JOIN articles a ON a.id = incoming.value
        JOIN item_keys k ON k.id = a.id AND k.source_id = s.id
-       WHERE j.id = ? AND j.stage = 'summary' AND s.status = 'active'
-         AND s.recommendation_mode = 'clef' AND s.auto_summary = 'recommended'
-         AND a.content_hash IS NOT NULL AND a.recommendation = 'selected' AND (a.clef_score IS NULL OR a.clef_score >= ${CLEF_THRESHOLD_SQL} / 100.0)
+       WHERE j.id = ? AND j.stage = 'summary'
+         AND a.version=1 AND a.content_hash IS NOT NULL AND (a.expires_at > ? OR a.starred=1 OR a.read_later=1)
+         AND ${AUTO_ELIGIBLE_SQL}
          AND NOT EXISTS (SELECT 1 FROM article_summaries WHERE article_id = a.id)
-         AND NOT EXISTS (SELECT 1 FROM app_state WHERE key = 'ai_paused_until' AND CAST(value AS INTEGER) > ?)
        ORDER BY incoming.key
        LIMIT (SELECT MAX(0, CAST(MIN(
           (? - COALESCE(reserved_ai_neurons, 0)) / ?,
@@ -44,6 +48,7 @@ export async function enqueueAutoSummaries(
     ).bind(
       now,
       recommendationJobId,
+      now,
       now,
       AUTO_NEURONS,
       SUMMARY_NEURON_RESERVATION,

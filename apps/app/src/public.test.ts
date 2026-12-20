@@ -1,11 +1,13 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { sqliteD1 } from "../../collector/src/test/sqlite-d1";
-import { api, type AppBindings } from "./api";
+import { api } from "./api";
+import worker from "./index";
 import publicApi from "./public";
 
 function setup() {
   const db = sqliteD1();
   db.sqlite.exec(`
+    INSERT INTO app_state(key,value) VALUES ('interests','テスト');
     INSERT INTO folders(id,name,parent_id) VALUES ('root','親',NULL),('child','子','root'),('hidden','秘密',NULL);
     INSERT INTO sources(id,title,normalized_url,folder_id) VALUES
       ('public','購読先','https://example.org/feed','child'),
@@ -34,7 +36,7 @@ function setup() {
         headers: { Origin: "http://localhost", "Content-Type": "application/json" },
         body: JSON.stringify(body),
       },
-      { DB: db.binding } as AppBindings,
+      { DB: db.binding } as Env,
     );
   return { db, get, read, patch };
 }
@@ -86,8 +88,11 @@ describe("public reader", () => {
       nextCursor: null,
     });
     db.sqlite.exec("PRAGMA query_only=OFF");
-    expect((await patch({ recommendationMode: "clef" })).status).toBe(200);
+    expect((await patch({ scoringEnabled: true })).status).toBe(200);
     expect((await read("articles?scope=recommended")).data).toEqual([expected]);
+    db.sqlite.exec("UPDATE articles SET score_revision = 99 WHERE id='a'");
+    expect((await read("articles?scope=recommended")).data).toEqual([]);
+    expect((await read("articles/a")).data.clefScore).toBeNull();
     expect((await patch({ isPublic: false })).status).toBe(200);
     expect((await get("articles/a")).status).toBe(404);
     expect((await read("articles?cursor=" + page.nextCursor)).data).toEqual([]);
@@ -138,22 +143,22 @@ describe("public reader", () => {
         )
       ).status,
     ).toBe(404);
-    for (const host of [
-      "tayori.moz-sec.com",
-      "app.tayori.moz-sec.com",
-      "main.tayori.moz-sec.com",
-      "example.workers.dev",
-    ]) {
-      expect(
-        (
-          await api.request("https://" + host + "/api/v1/sources", {}, {
-            DB: db.binding,
-            ACCESS_AUD: "test",
-            ACCESS_TEAM_DOMAIN: "example.invalid",
-            ALLOWED_EMAIL: "owner@example.org",
-          } as AppBindings)
-        ).status,
-      ).toBe(401);
+    const env = {
+      DB: db.binding,
+      PUBLIC_READS: { limit: async () => ({ success: true }) },
+      ACCESS_AUD: "test",
+      ACCESS_TEAM_DOMAIN: "example.invalid",
+      ALLOWED_EMAIL: "owner@example.org",
+    } as Env;
+    const send = (host: string, path: string, method = "GET") =>
+      worker.fetch(new Request("https://" + host + path, { method }), env, {} as ExecutionContext);
+    const production = "tayori.moz-sec.com";
+    expect((await send(production, "/api/public/articles")).status).toBe(200);
+    expect((await send(production, "/api/public/articles", "POST")).status).toBe(405);
+    expect((await send(production, "/api/public/sources")).status).toBe(404);
+    for (const host of [production, "main.tayori.moz-sec.com", "example.workers.dev"]) {
+      expect((await send(host, "/api/v1/sources")).status).toBe(401);
+      expect((await send(host, "/api/v1/sources/public", "PATCH")).status).toBe(401);
     }
   });
   it("withholds unsafe links and stale summaries, and resets visibility after a URL change", async () => {

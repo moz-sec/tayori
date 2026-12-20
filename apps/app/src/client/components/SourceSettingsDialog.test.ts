@@ -7,7 +7,7 @@ import type { Source } from "../types";
 const source: Source = {
   id: "source",
   generation: 1,
-  recommendationMode: "all",
+  scoringEnabled: false,
   isPublic: false,
   autoSummary: "off",
   folderId: null,

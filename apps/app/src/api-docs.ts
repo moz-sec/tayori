@@ -1,9 +1,4 @@
-import {
-  MAX_INTEREST_LENGTH,
-  ARTICLE_SCOPES,
-  AUTO_SUMMARY_MODES,
-  RECOMMENDATION_MODES,
-} from "@tayori/shared";
+import { MAX_INTEREST_LENGTH, ARTICLE_SCOPES, AUTO_SUMMARY_MODES } from "@tayori/shared";
 import { z, type OpenAPIHono } from "@hono/zod-openapi";
 
 type OpenAPIRegistry = OpenAPIHono["openAPIRegistry"];
@@ -25,7 +20,7 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
   });
   const SourceSchema = z.object({
     id: z.string(),
-    recommendationMode: z.enum(RECOMMENDATION_MODES),
+    scoringEnabled: z.boolean(),
     isPublic: z.boolean(),
     autoSummary: z.enum(AUTO_SUMMARY_MODES),
     generation: z.number().int().min(1),
@@ -158,7 +153,7 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
       summary:
         method === "get" ? "全購読先に共通の関心事項を取得" : "全購読先に共通の関心事項を保存",
       description:
-        "関心事項を空欄にすると選別を停止します。掲載のしきい値は0〜100%で、初期値は70%です。",
+        "関心事項を空欄にすると採点を停止します。関心事項を変更すると以前のスコアは無効になります。掲載のしきい値は0〜100%で、初期値は70%です。",
       ...(method === "put"
         ? { request: { body: interestsSchema.partial({ thresholdPercent: true }) } }
         : {}),
@@ -297,7 +292,17 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
     },
   });
 
+  const aiSettings = {
+    scoringEnabled: z.boolean().optional().describe("新規購読時は既定で有効です。"),
+    autoSummary: z
+      .enum(AUTO_SUMMARY_MODES)
+      .optional()
+      .describe(
+        "all は全新着記事、recommended は最低スコア以上の新着記事を要約します。採点無効時は off または all を指定します。新規購読で省略すると採点有効時は recommended、無効時は off になります。",
+      ),
+  };
   const sourceInputSchema = z.object({
+    ...aiSettings,
     url: z.string().url().max(2048),
     folderId: nullableIdSchema.optional(),
     title: z.string().max(100).optional(),
@@ -349,17 +354,8 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
       params: idParams,
       body: z.object({
         url: z.string().url().max(2048).optional(),
+        ...aiSettings,
         isPublic: z.boolean().optional(),
-        recommendationMode: z
-          .enum(RECOMMENDATION_MODES)
-          .optional()
-          .describe("all はすべて掲載し、clef は選別した記事だけをおすすめに掲載します。"),
-        autoSummary: z
-          .enum(AUTO_SUMMARY_MODES)
-          .optional()
-          .describe(
-            "recommended はClefが選んだ新着記事だけを自動要約します。すべて掲載の場合はoffのみ指定できます。",
-          ),
         expectedGeneration: z
           .number()
           .int()

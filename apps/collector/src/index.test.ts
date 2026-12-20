@@ -109,14 +109,53 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("migrates legacy subscriptions without changing summaries or starting AI work", () => {
+  const db = sqliteD1((name, sqlite) => {
+    if (!name.startsWith("0008_")) return;
+    sqlite.exec(`
+      INSERT INTO sources(id,title,normalized_url,recommendation_mode,auto_summary) VALUES
+      ('a','A','https://tayori.invalid/a','all','off'),
+      ('b','B','https://tayori.invalid/b','clef','off'),
+      ('c','C','https://tayori.invalid/c','clef','recommended');
+      INSERT INTO app_state(key,value) VALUES ('interests','RSS'), ('interests_revision','3');
+      INSERT INTO item_keys(id,source_id,key_hash,first_seen_at) VALUES ('i','c','h',1);
+      INSERT INTO articles(id,title,url,first_seen_at,expires_at,recommendation,clef_score) VALUES ('i','I','https://tayori.invalid/i',1,100,'selected',0.9);
+      INSERT INTO article_summaries(article_id,status,summary,requested_at) VALUES ('i','done','保存済み',1);
+    `);
+  });
+  try {
+    expect(
+      db.sqlite.prepare("SELECT scoring_enabled,auto_summary FROM sources ORDER BY id").all(),
+    ).toEqual(
+      ["off", "off", "recommended"].map((auto_summary) => ({ scoring_enabled: 1, auto_summary })),
+    );
+    expect(
+      db.sqlite
+        .prepare(
+          "SELECT score_revision,clef_score,summary FROM articles JOIN article_summaries ON article_id=id",
+        )
+        .get(),
+    ).toEqual({ score_revision: 3, clef_score: 0.9, summary: "保存済み" });
+    expect(db.sqlite.prepare("SELECT * FROM recommendation_jobs").all()).toEqual([]);
+    expect(db.sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  } finally {
+    db.sqlite.close();
+  }
+});
+
 describe("automatic summaries", () => {
-  async function collect(count: number, mode: string, first = 0) {
+  async function collect(
+    count: number,
+    mode: string,
+    first = 0,
+    xml = feed(count, "Revision " + count, first),
+  ) {
     database.sqlite
       .prepare(
         "UPDATE sources SET auto_summary = ?, generation = generation + 1, next_fetch_at = 0",
       )
       .run(mode);
-    vi.stubGlobal("fetch", async () => new Response(feed(count, "Revision " + count, first)));
+    vi.stubGlobal("fetch", async () => new Response(xml));
     await deliver({ schemaVersion: 1, type: "tick", scheduledAt: now });
     await drain();
     now += HOUR;
@@ -147,7 +186,7 @@ describe("automatic summaries", () => {
   function enableClef() {
     source("clef");
     database.sqlite.exec(`
-      UPDATE sources SET recommendation_mode='clef';
+      UPDATE sources SET scoring_enabled=1;
       INSERT INTO app_state(key,value) VALUES ('interests','クラウドの新機能');
     `);
   }
@@ -160,6 +199,7 @@ describe("automatic summaries", () => {
 
   it("never auto-summarizes an unfiltered source", async () => {
     source("all");
+    database.sqlite.exec("UPDATE sources SET scoring_enabled=0,auto_summary='off'");
     await collect(2, "off");
     expect(dispatched()).toHaveLength(0);
     expect(env.AI.run).not.toHaveBeenCalled();
@@ -167,6 +207,179 @@ describe("automatic summaries", () => {
     expect(() => database.sqlite.exec("UPDATE sources SET auto_summary='recommended'")).toThrow(
       "INVALID_AUTO_SUMMARY",
     );
+  });
+
+  it.each([0, 1])("queues all fresh articles without interests (scoring=%i)", async (enabled) => {
+    source("all");
+    database.sqlite.prepare("UPDATE sources SET scoring_enabled=?,auto_summary='all'").run(enabled);
+    await collect(2, "all");
+    await collect(3, "all");
+    expect(dispatched().map((m) => m.type)).toEqual(["summarize", "summarize", "summarize"]);
+    expect(env.AI.run).not.toHaveBeenCalled();
+  });
+
+  it("queues all summaries before a failing decision and refunds cancelled requests", async () => {
+    enableClef();
+    await collect(1, "all");
+    const [summary, decision] = dispatched();
+    expect(summary.type).toBe("summarize");
+    await deliver(decision);
+    database.sqlite.exec(
+      "UPDATE sources SET auto_summary='off';UPDATE sources SET auto_summary='all'",
+    );
+    await deliver(summary);
+    await deliver(summary, 2);
+    expect(env.AI.run).toHaveBeenCalledTimes(1);
+    expect(
+      database.sqlite.prepare("SELECT error_code FROM article_summaries").get()?.error_code,
+    ).toBe("AUTO_SUMMARY_CANCELLED");
+    expect(
+      database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n,
+    ).toBe(11);
+  });
+
+  it("drops a waiting decision after the interests change", async () => {
+    enableClef();
+    await collect(1, "recommended");
+    database.sqlite.exec("UPDATE app_state SET value='other' WHERE key='interests'");
+    await deliver(dispatched()[0]);
+    expect(env.AI.run).not.toHaveBeenCalled();
+  });
+
+  it("reserves all summaries even when only one summary fits the remaining budget", async () => {
+    enableClef();
+    database.sqlite.exec(
+      "INSERT INTO daily_usage(day_utc,reserved_ai_neurons) VALUES ('2026-10-18',3865)",
+    );
+    await collect(3, "all");
+    // The summary took the remaining capacity after Clef passed its dispatch check.
+    expect(dispatched().map((m) => m.type)).toEqual(["summarize", "recommend"]);
+    await deliver(dispatched()[1]);
+    expect(env.AI.run).not.toHaveBeenCalled();
+    expect(
+      database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n,
+    ).toBe(4000);
+  });
+
+  it.each([10, 11])(
+    "checks the same short request at dispatch and claim with %i Neurons left",
+    async (remaining) => {
+      enableClef();
+      database.sqlite
+        .prepare("INSERT INTO daily_usage(day_utc,reserved_ai_neurons) VALUES ('2026-10-18',?)")
+        .run(4000 - remaining);
+      const run = matchArticle();
+      await collect(1, "off");
+      expect(dispatched()).toHaveLength(remaining === 11 ? 1 : 0);
+      for (const job of dispatched()) await deliver(job);
+      expect(run).toHaveBeenCalledTimes(remaining === 11 ? 1 : 0);
+      expect(
+        database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n,
+      ).toBeCloseTo(remaining === 11 ? 3989 + 2.1818 : 3990);
+    },
+  );
+
+  it("skips only the oversized batch and keeps the short tail", async () => {
+    enableClef();
+    database.sqlite.exec(
+      "INSERT INTO daily_usage(day_utc,reserved_ai_neurons) VALUES ('2026-10-18',3980)",
+    );
+    await collect(9, "off");
+    expect(dispatched()).toHaveLength(1);
+    const run = matchArticle();
+    await deliver(dispatched()[0]);
+    expect(run).toHaveBeenCalledWith(
+      "@cf/cloudflare/clef",
+      expect.objectContaining({
+        state: expect.objectContaining({
+          articles: [expect.objectContaining({ title: "Revision 9 8" })],
+        }),
+      }),
+    );
+  });
+
+  it("counts UTF-8 request bytes after truncation and keeps the reservation without usage", async () => {
+    enableClef();
+    database.sqlite
+      .prepare("UPDATE app_state SET value=? WHERE key='interests'")
+      .run('クラウド "新機能"\n除外');
+    const xml = feed(8, "新".repeat(210)).replaceAll(
+      "</item>",
+      "<description>" + "話".repeat(550) + "</description></item>",
+    );
+    await collect(8, "off", 0, xml);
+    const usage = () =>
+      database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n;
+    let reserved;
+    const run = vi.fn(async (_model: string, _input: unknown) => {
+      reserved = usage();
+      return { answers: {} };
+    });
+    env.AI = { run } as unknown as Ai;
+    await deliver(dispatched()[0]);
+    expect(run).toHaveBeenCalledOnce();
+    expect(usage()).toBe(reserved);
+    const input = run.mock.calls[0][1];
+    expect(input).toMatchObject({
+      state: {
+        articles: Array(8).fill({ title: "新".repeat(200), description: "話".repeat(500) }),
+      },
+    });
+    expect(usage()).toBe(
+      Math.ceil(
+        (Math.ceil(new TextEncoder().encode(JSON.stringify(input)).length * 1.3) * 21818) / 1000000,
+      ),
+    );
+  });
+
+  it("charges actual usage even if it exceeds the estimate and blocks later automatic work", async () => {
+    enableClef();
+    database.sqlite.exec(
+      "INSERT INTO daily_usage(day_utc,reserved_ai_neurons) VALUES ('2026-10-18',3989)",
+    );
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    env.AI = {
+      run: vi.fn(async () => ({
+        answers: { item0: { type: "noul", noul: 1 } },
+        usage: { input_tokens: 1000 },
+      })),
+    } as unknown as Ai;
+    await collect(1, "recommended");
+    await deliver(dispatched()[0]);
+    expect(warning).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "clef_reservation_exceeded", inputTokens: 1000 }),
+    );
+    expect(
+      database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n,
+    ).toBeCloseTo(3989 + 21.818);
+    await collect(2, "recommended");
+    expect(dispatched()).toHaveLength(1);
+  });
+
+  it("recovers all-mode reservations exactly once without scoring", async () => {
+    source("all");
+    database.sqlite.exec("UPDATE sources SET scoring_enabled=0,auto_summary='all'");
+    database.state.beforeQuery = (sql) => {
+      if (sql.includes("INSERT INTO article_summaries")) throw new Error("unavailable");
+    };
+    await expect(collect(1, "all")).rejects.toThrow("unavailable");
+    database.state.beforeQuery = () => {};
+    now += HOUR;
+    await deliver({ schemaVersion: 1, type: "tick", scheduledAt: now });
+    await drain();
+    const [retry] = dispatched();
+    expect(retry.type).toBe("recommend");
+    await deliver(retry);
+    await deliver(retry, 2);
+    expect(dispatched().map((m) => m.type)).toEqual(["recommend", "summarize"]);
+    expect(env.AI.run).not.toHaveBeenCalled();
+  });
+
+  it("limits all summaries on a full feed", async () => {
+    enableClef();
+    await collect(200, "all");
+    expect(dispatched().filter((m) => m.type === "summarize")).toHaveLength(29);
+    expect(database.state.maximumQueries).toBeLessThanOrEqual(50);
   });
 
   it("classifies new articles once using shared interests and only summarizes confirmed matches", async () => {
@@ -279,7 +492,7 @@ describe("automatic summaries", () => {
     await collect(2, "recommended");
     const [stale] = dispatched();
     database.sqlite.exec(
-      "UPDATE sources SET recommendation_mode='all',auto_summary='off';UPDATE sources SET recommendation_mode='clef'",
+      "UPDATE sources SET scoring_enabled=0,auto_summary='off';UPDATE sources SET scoring_enabled=1",
     );
     await deliver(stale);
     await collect(3, "recommended");
@@ -331,17 +544,17 @@ describe("automatic summaries", () => {
     database.state.beforeQuery = () => {};
     const usage = () =>
       database.sqlite.prepare("SELECT reserved_ai_neurons AS n FROM daily_usage").get()?.n;
-    expect(usage()).toBe(1430);
+    expect(usage()).toBe(11);
     await deliver(job, 2);
     expect(run).toHaveBeenCalledTimes(1);
-    expect(usage()).toBe(1430);
+    expect(usage()).toBe(11);
     now += HOUR;
     await deliver({ schemaVersion: 1, type: "tick", scheduledAt: now });
     expect(dispatched()[1]).toEqual(job);
     await deliver(job);
     await deliver(job);
     expect(run).toHaveBeenCalledTimes(2);
-    expect(usage()).toBeCloseTo(1430 + 137.1818);
+    expect(usage()).toBeCloseTo(11 + 137.1818);
     expect(dispatched().filter((m) => m.type === "summarize")).toHaveLength(1);
     expect(database.sqlite.prepare("SELECT * FROM recommendation_jobs").all()).toHaveLength(0);
   });
@@ -419,8 +632,9 @@ describe("automatic summaries", () => {
     enableClef();
     database.sqlite.exec(sql);
     await collect(3, "recommended");
+    await collect(4, "all");
     expect(env.JOBS.sendBatch).not.toHaveBeenCalled();
-    expect(database.sqlite.prepare("SELECT count(*) AS n FROM articles").get()?.n).toBe(3);
+    expect(database.sqlite.prepare("SELECT count(*) AS n FROM articles").get()?.n).toBe(4);
     expect(database.sqlite.prepare("SELECT count(*) AS n FROM article_summaries").get()?.n).toBe(0);
   });
 
@@ -731,6 +945,7 @@ describe("hourly RSS collection", () => {
 
   it("retries partial content updates without advancing validators or updating completed entries twice", async () => {
     source("edited");
+    database.sqlite.exec("UPDATE sources SET scoring_enabled=0,auto_summary='off'");
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response(feed(25), { headers: { ETag: "old-etag" } })),
@@ -769,7 +984,7 @@ describe("hourly RSS collection", () => {
     async (failure) => {
       source("partial");
       database.sqlite.exec(
-        "UPDATE sources SET recommendation_mode = 'clef', etag = 'old-etag'; INSERT INTO app_state(key,value) VALUES ('interests','新機能')",
+        "UPDATE sources SET scoring_enabled = 1, etag = 'old-etag'; INSERT INTO app_state(key,value) VALUES ('interests','新機能')",
       );
       vi.stubGlobal(
         "fetch",

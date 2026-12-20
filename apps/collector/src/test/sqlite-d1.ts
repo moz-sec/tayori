@@ -3,12 +3,13 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { URL } from "node:url";
 
 /** Exercises production SQL against SQLite with D1 bind, query, and atomic-batch constraints. */
-export function sqliteD1() {
+export function sqliteD1(beforeMigration?: (name: string, sqlite: DatabaseSync) => void) {
   const sqlite = new DatabaseSync(":memory:");
   const migrations = new URL("../../../../migrations/", import.meta.url);
   for (const name of readdirSync(migrations)
     .filter((name) => name.endsWith(".sql"))
     .sort()) {
+    beforeMigration?.(name, sqlite);
     sqlite.exec(readFileSync(new URL(name, migrations), "utf8"));
   }
   const state = {

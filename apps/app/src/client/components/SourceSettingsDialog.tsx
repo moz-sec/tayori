@@ -1,3 +1,4 @@
+import { SourceAiSettings } from "./SourceAiSettings";
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { LuX } from "react-icons/lu";
 import { request } from "../lib/api-client";
@@ -51,9 +52,11 @@ export function SourceSettingsDialog({
   const [title, setTitle] = useState(source.title);
   const [url, setUrl] = useState(source.url);
   const [folderId, setFolderId] = useState(source.folderId ?? "");
-  const [recommendationMode, setRecommendationMode] = useState(source.recommendationMode);
+  const [aiSettings, setAiSettings] = useState({
+    scoringEnabled: source.scoringEnabled,
+    autoSummary: source.autoSummary,
+  });
   const [isPublic, setIsPublic] = useState(source.isPublic);
-  const [autoSummary, setAutoSummary] = useState(source.autoSummary);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [archiveAccepted, setArchiveAccepted] = useState(false);
   const [error, setError] = useState("");
@@ -76,8 +79,7 @@ export function SourceSettingsDialog({
           : {
               method: "PATCH",
               body: JSON.stringify({
-                recommendationMode,
-                autoSummary,
+                ...aiSettings,
                 isPublic: url.trim() === source.url && isPublic,
                 expectedGeneration: source.generation,
                 ...(title.trim() !== source.title ? { title: title.trim() } : {}),
@@ -191,42 +193,7 @@ export function SourceSettingsDialog({
                 ))}
               </select>
             </label>
-            <label className="form-control w-full">
-              <span className="label-text mb-1">おすすめへの掲載</span>
-              <select
-                className="select select-bordered w-full"
-                name="recommendationMode"
-                value={recommendationMode}
-                aria-describedby="recommendation-help"
-                onChange={(event) => {
-                  const mode = event.currentTarget.value as Source["recommendationMode"];
-                  setRecommendationMode(mode);
-                  if (mode !== "clef") setAutoSummary("off");
-                }}
-              >
-                <option value="all">すべて掲載</option>
-                <option value="clef">Clefで選別</option>
-              </select>
-            </label>
-            <p id="recommendation-help" className="text-base-content/70">
-              {recommendationMode === "clef"
-                ? "「設定」の「関心事項」をもとに新着記事を選別します。未入力の場合は選別しません。選ばれなかった記事も「すべての記事」で読めます。"
-                : "この購読先のすべての記事を「おすすめ」にも表示します。"}
-            </p>
-            {recommendationMode === "clef" && (
-              <label className="flex items-start gap-2">
-                <input
-                  className="checkbox checkbox-sm mt-0.5"
-                  type="checkbox"
-                  name="autoSummary"
-                  checked={autoSummary === "recommended"}
-                  onChange={(event) =>
-                    setAutoSummary(event.currentTarget.checked ? "recommended" : "off")
-                  }
-                />
-                <span>Clefが選んだ新着記事を自動要約する</span>
-              </label>
-            )}
+            <SourceAiSettings value={aiSettings} onChange={setAiSettings} />
             <label className="flex items-start gap-2">
               <input
                 type="checkbox"

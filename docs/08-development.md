@@ -25,7 +25,8 @@ tayori/
 - 本番用と検証用では DB と Queue を分ける。ただし、無料枠の使用量は合算される。Preview collectorにも毎時Cronを設定している。
 - app binding: DB、JOBS と静的アセット。collector binding: DB、JOBS。
 - collectorに公開HTTP経路は設けない。scheduledからのみtick投入。
-- 本番認証は`ALLOWED_EMAIL`、`ACCESS_TEAM_DOMAIN`、`ACCESS_AUD`を秘密として設定。JWT・秘密はGitに保存しない。
+- `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` はGitHubの環境変数に、本番の公開ホスト名は `production` の `TAYORI_APP_HOSTNAME` に設定する。
+  `ALLOWED_EMAIL` はWorkers Secretに登録する。[配備の設定](11-ci-cd.md#cloudflare-accessの認証設定)を参照。実際の値やJWTはGitに保存しない。
 - ローカル認証代替はローカルホスト向けに限定する。実環境での拒否ケースは未確認。
 - SQL migration、Worker設定、lockfileをGit管理。Terraformは初期必須にしない。
 
@@ -131,23 +132,31 @@ CIは型チェック・単体/結合テスト・ビルドに加えてChromiumの
 
 ### 画面の見た目の確認
 
-UIを変更したら、ローカルでPlaywrightを使って記事一覧のPC版とスマートフォン版の基準画像を更新する。CIでは画像を比較しない。
-撮影にはテスト用データを使い、記事の日時表示は固定する。
+GitHubのプロフィール画像から「Feature preview」を開き、「Pull Request Artifacts」で「Enable」を選ぶ。
+PRの **Artifacts** タブで `ui-screenshots` を開く。HTMLのソースが表示されたら、目のアイコンでプレビューに切り替える。
+比較する前に、レポートの「変更後」のSHAがPRの最新コミットと一致することを確認する。
+一致しない場合は、Actionsの「UI screenshots」で最新の実行結果を確認する。
 
-ブラウザーとフォントをそろえるため、DockerのLinux/amd64環境で撮影する。リポジトリのルートで次のコマンドを実行する。
+記事一覧と購読先の追加画面について、
+PC版（1440×1000）とスマートフォン版（375×800）の画像を変更前後で見比べる。
+画像の境界線を左右にドラッグすると、変更前（左）と変更後（右）の表示割合が変わる。
+スライダーにフォーカスして左右の矢印キーでも調整できる。「変更前」「変更後」で片方だけを表示し、「半分」で中央に戻す。
+
+ForkからのPRでは自動撮影を行わない。レポートがない場合はローカルで画面を確認する。
+
+ローカルで現在の画面を撮影するには、Dockerを起動し、リポジトリのルートで次のコマンドを実行する。
 
 ```sh
-docker run --rm --platform linux/amd64 --shm-size=1g \
-  -e CI=true -e TZ=UTC -v "$PWD:/workspace" \
-  --mount type=volume,destination=/workspace/node_modules -w /workspace \
-  mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f \
-  bash -lc 'npm install --prefix /tmp/node24 node@24.22.1 npm@12.2.1 && \
-    export PATH=/tmp/node24/node_modules/.bin:$PATH && npm ci && \
-    npm run test:visual --workspace @tayori/app -- --update-snapshots'
+bash scripts/capture-ui.sh
 ```
 
-両方の画像を確認し、差分が意図した変更だけであれば、更新した基準画像をUIの変更と一緒にコミットする。
-Playwrightを更新したときは、上記のコンテナイメージも対応するバージョンに更新し、基準画像を作り直す。
+ローカルで失敗の原因を調べるときは、`VISUAL_DIAGNOSTICS=1 bash scripts/capture-ui.sh` を実行する。
+失敗時のtraceと画面が `output/playwright/visual-failures/` に残る。GitHub Actionsではこの設定を使わない。
+
+撮影した4枚のPNGは `output/playwright/visual/` に出力される。画像はGitにコミットしない。
+撮影にはE2Eのテストデータを使い、記事の日時表示を固定する。ブラウザーとフォントをそろえるため、
+CIでも同じLinux/amd64のコンテナを使う。撮影用のPlaywrightを更新するときは、
+`scripts/ui.Dockerfile` の `PLAYWRIGHT_VERSION` と、そのバージョンに対応するイメージのダイジェストを一緒に更新する。
 
 ## 5. リリース手順
 
