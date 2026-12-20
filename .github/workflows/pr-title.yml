@@ -1,0 +1,29 @@
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Conventional Commits
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Validate PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          node <<'NODE'
+          const pattern = /^(feat|fix|perf|refactor|docs|test|ci|build|chore|revert)(\([^()\s]+\))?!?: \S.*$/u;
+          if (!pattern.test(process.env.PR_TITLE)) {
+            console.error('::error::PRタイトルは「fix(app): 記事の表示を修正する」の形式で書いてください。scope は省略できます。');
+            process.exit(1);
+          }
+          NODE

@@ -30,6 +30,9 @@ Please provide all answers in Japanese.
 - Before creating or updating an issue, select a template from `.github/ISSUE_TEMPLATE/` that matches the content and
   write the body text following its structure.
 - Write the titles and body text of PRs and issues in Japanese.
+- Use `type(scope): 日本語の変更内容` for PR titles. Scope is optional. See [the development guide](docs/08-development.md#prタイトルとマージ).
+  Use `!` before the colon or a `BREAKING CHANGE:` footer in the squash commit for breaking changes.
+  This convention does not apply to individual development commits.
 - In your verification report, describe the actions you actually took and the results. If an action was not performed,
   clearly state the reason.
 - Do not fill in missing information with guesses.
