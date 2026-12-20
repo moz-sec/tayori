@@ -1,3 +1,13 @@
+# Changelog
+
+## [0.4.0](https://github.com/moz-sec/tayori/compare/v0.3.0...v0.4.0) (2026-12-20)
+
+
+### 新機能
+
+* Clefで関心事項に合う新着記事を選び、購読先ごとに自動要約を設定できるようにする ([d08e397](https://github.com/moz-sec/tayori/commit/d08e39730e3db2b9557cf592171a34d77f6b64c0))
+* 記事を1件ずつ、またはまとめて日本語で要約できるようにする ([d08e397](https://github.com/moz-sec/tayori/commit/d08e39730e3db2b9557cf592171a34d77f6b64c0))
+
 <!-- Release Please が初回の Release PR で、この補足の前にファイルの表題と 0.4.0 の見出しを追加します。 -->
 
 ### 記事のAI要約
