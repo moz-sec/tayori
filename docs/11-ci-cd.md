@@ -1,51 +1,43 @@
 # CI/CD設計
 
-## 今回の範囲
+## 概要
 
-プルリクエストでは CI を実行し、`main` への対象ファイルを含む push ではCloudflareプレビュー環境へ配備する。`vX.Y.Z`（例: `v0.1.0`）タグを push すると本番環境へリリースする。
-どちらもGitHub Actionsから実行し、日常のローカルデプロイは行わない。
+プルリクエストでは CI を実行し、`main` への対象ファイルを含む push ではCloudflareプレビュー環境へ配備する。`vX.Y.Z`（例: `v0.1.0`）タグを push すると本番環境へリリースする。\
+これらは、どちらもGitHub Actionsから実行する。
 
 `main` のappはCloudflare Workers Previewsとして `tayori-app` の下に配備し、Preview URLと本番Workerを分ける。D1は `tayori-preview-db` を使い、
 本番データを共有しない。collectorはQueue consumerとCron Triggerを使うためCloudflare Previewsでは実行できず、専用Worker `tayori-collector-preview`
 を使う。Preview collectorは `tayori-preview-db` と `tayori-preview-jobs` に接続する。
-本番とPreviewのAccess設定はGitHubの環境変数で管理し、許可メールアドレスだけをWorkers Secretに保存する。
-mainの連続pushは同じconcurrencyグループで直列化し、古い実行をキャンセルして最新の状態を反映する。
 
 ## PRタイトルの検証
 
 [PR title](../.github/workflows/pr-title.yml) は、ForkからのPRも含めて、作成、再オープン、追加のpush、タイトルや本文の編集時に実行する。
 タイトルの修正だけでビルドやE2Eテストを再実行せずに済むよう、CIとは別のワークフローにしている。
-トークンの権限はすべて無効にし、コードはチェックアウトしない。タイトルは環境変数からNode.jsで読み取り、シェルで評価しない。
 
 [PRタイトルの規約](08-development.md#prタイトルとマージ)に従って形式を検証する。変更内容が日本語で分かりやすく書かれているかはレビューで確認する。
 自動生成のPRにも同じ形式を適用する。Renovateでは `semanticCommits` を有効にする。
-Release Pleaseでは既定の `chore(main): release 1.2.3` などの形式を使う。どちらも検証を省略しない。
 
 ## PRの画面確認
 
-同じリポジトリから `main` に送ったPRで、画面に影響するファイルを変更すると、`UI screenshots` が次の処理を1ジョブで実行する。
-対象ファイルは[ワークフローの `paths`](../.github/workflows/ui.yml)で指定する。ForkからのPRでは実行しない。
+同じリポジトリから `main` に送ったPRで、画面に影響するファイルを変更すると、`UI screenshots` が次の処理を実行する。
+対象ファイルは[ワークフローの `paths`](../.github/workflows/ui.yml)で指定する。
 
-1. BaseとHeadを別々のコンテナで撮影する。アプリの依存関係は各コミットのものを使い、
-   撮影にはHeadのDockerイメージに含まれる共通のPlaywright、ブラウザー、テストを使う。コンテナにGitHubトークンは渡さない。
-2. ランナーがBase、Headの順に画像を集め、両コミットのSHAとともにネットワークを無効にした別のコンテナに渡す。
-   HTMLの生成にはBaseの `scripts/ui-report.mjs` を使う。Baseにこのファイルがない導入時だけHeadのものを使う。
-3. PRのHeadが撮影時と一致する場合だけ、HTMLを標準入力からGitHub CLIに渡し、
+BaseとHeadを別々のコンテナで撮影する。アプリの依存関係は各コミットのものを使い、
+撮影にはHeadのDockerイメージに含まれる共通のPlaywright、ブラウザー、テストを使う。
+
+1. ランナーがBase、Headの順に画像を集め、両コミットのSHAとともにネットワークを無効にした別のコンテナに渡す。
+   HTMLの生成にはBaseの `scripts/ui-report.mjs` を使う。
+2. PRのHeadが撮影時と一致する場合だけ、HTMLを標準入力からGitHub CLIに渡し、
    [REST API](https://docs.github.com/en/rest/pulls/artifacts)でPRの `ui-screenshots` を更新する。
 
-同じPRで新しい実行が始まると、古い実行をキャンセルする。比較レポートはActions Artifactsに保存しない。
-登録直後にもHeadを照合し、登録中に更新されていた場合はジョブを失敗として扱う。
-撮影失敗時はActionsのログで対象のSHAとエラーを確認する。撮影用テストではtrace、失敗画面、HTML診断レポートを保存しない。
-Headが変わって登録を見送った場合はジョブを失敗として扱う。最新のレポートがない場合は[ローカルで画面を確認する](08-development.md#画面の見た目の確認)。
 通常のCIでは引き続きブラウザーE2Eを実行し、失敗時のtraceなどを `browser-e2e-diagnostics` に保存する。
 
 ## Release PRとバージョン管理
 
 [Release Please](../.github/workflows/release-please.yml) は `main` への push ごとに、前回のタグ以降のコミットを調べる。
-Squash Merge の件名には通常のPRのタイトルを使う。件名の日本語がそのまま変更履歴に載るため、利用者に何が変わるかを書く。
-導入時の起点は既存の `v0.3.0` とする。規約の導入前にマージした変更は件名から分類できないことがある。初回のレビューでは `v0.3.0` からの差分も確認する。
+Squash Merge の件名には通常のPRのタイトルを使う。
+導入時の起点は既存の `v0.3.0` とする。`feat` は「新機能」としてマイナーバージョンを上げる。
 
-- `feat` は「新機能」としてマイナーバージョンを上げる。
 - `fix`、`perf`、`revert` はそれぞれ「不具合の修正」「性能改善」「変更の取り消し」としてパッチバージョンを上げる。
 - `!` または `BREAKING CHANGE:` で示す破壊的変更は、0.x ではマイナー、1.0.0 以降はメジャーを上げる。複数の変更があれば最大の上げ幅を採用する。
 - 破壊的変更を伴わない `ci`、`build`、`chore`、`docs`、`refactor`、`test` は掲載しない。これらだけでは Release PR を作らない。
@@ -54,13 +46,13 @@ Squash Merge の件名には通常のPRのタイトルを使う。件名の日�
 Node 戦略がルートの `package.json` と lockfile を更新し、`extra-files` が各ワークスペースのバージョン、内部依存と対応する lockfile の項目を更新する。
 CI は `node scripts/check-release-versions.mjs` でマニフェストとの一致を検査する。自動生成の `CHANGELOG.md` は整形と Markdown lint の対象から外す。
 
-### 次のバージョンを手動で指定する
+### 手動でバージョンを指定
 
 0.x から正式版の `1.0.0` に移行する場合など、次のバージョンを指定したいときは
 [Release-As](https://github.com/googleapis/release-please#how-do-i-change-the-version-number) を使う。
 
 1. 通常の PR を `main` に Squash Merge するとき、件名には PR タイトルを残す。コミット本文の末尾に空行を挟んで `Release-As: 1.0.0` を追加する。
-   バージョンに `v` は付けない。PR の説明欄に書いた場合も、マージを確定する前にコミット本文にその行が残っていることを確認する。
+   バージョンに `v` は付けない。
 
    ```text
    chore: 正式版をリリースする
@@ -70,7 +62,7 @@ CI は `node scripts/check-release-versions.mjs` でマニフェストとの一�
 
 2. Release Please が作成または更新した Release PR で変更履歴を確認する。
    マニフェスト、各 `package.json`、lockfile のバージョンが `1.0.0` にそろっていることも確認する。
-3. リリース担当者が Release PR を手動でマージする。`v1.0.0` タグは自動で作成される。バージョンの指定は今回限りで、次回からは通常の規則に従う。
+3. リリース担当者が Release PR を手動でマージする。`v1.0.0` タグは自動で作成される。
 
 ## タグリリースの設計
 
@@ -81,12 +73,11 @@ CI は `node scripts/check-release-versions.mjs` でマニフェストとの一�
 `autorelease: pending` から `autorelease: tagged` に変更する。タグ作成後、Release Please はそのタグ以降の変更を次の Release PR にまとめる。
 
 Release ワークフローはタグ名を検証し、対象コミットが `origin/main` の履歴に含まれることを確認する。続いて Security ワークフローを再利用し、依存関係の監査と Semgrep を実行する。
-両方の検査に成功した場合だけ、production Environment で型チェック、テスト、ビルドを実行する。その後、D1 migration、app、collector の順に更新する。ビルド成果物は同じジョブ内で
-`cf deploy --prebuilt` に渡し、再ビルドしない。
+両方の検査に成功した場合だけ、production Environment で型チェック、テスト、ビルドを実行する。その後、D1 migration、app、collector の順に更新する。
 
 デプロイ成功後、公開ジョブがタグと配備したコミットを照合し、該当する下書きだけを公開する。公開済みの場合や、手動タグに下書きがない場合は何もしない。
 検査やデプロイに失敗した場合は下書きを残す。Actions のログで D1 と各 Worker の更新状況を確認し、原因を取り除いてから失敗したジョブを再実行する。
-公開だけが失敗した場合は公開ジョブだけを再実行する。コードの修正が必要なら修正PRをマージし、新しいバージョンでリリースする。古い実行は再開しない。
+公開だけが失敗した場合は公開ジョブだけを再実行する。コードの修正が必要なら修正PRをマージし、新しいバージョンでリリースする。
 
 本番更新は共通の concurrency グループで直列化する。実行中の配備はキャンセルしないが、待機中の実行は新しい実行に置き換わることがある。
 次の Release PR をマージする前に前回の結果を確認する。
@@ -95,39 +86,6 @@ D1 の変更は原則として旧 Worker と互換性のある追加変更に限
 既存の migration は編集せず、新しい SQL ファイルを追加する。migration または Worker の更新中に失敗すると、それまでに成功した更新は残る。複数の
 Worker と D1 の更新は原子的ではなく、自動ロールバックもしない。古い Worker に戻す場合も、DB との互換性を確認してから行う。
 
-### Clefの設定を分離する移行（0008）
-
-`0008_source_scoring.sql` は旧Workerが参照する列を削除する。プレビューと本番でそれぞれ次の手順を踏む。
-
-1. 管理者が `GET /api/v1/settings/collection-schedule` で現在の設定（`mode`、`interval_hours`、`daily_hour_jst`、`timezone`）を控えてから、
-   appへのアクセスを止める。CronとQueue consumerは動かしたまま、D1で次のSQLを実行する。
-   `collection_schedule` は変更せず、購読中の全購読先の次回取得を2100年1月1日（UTC）まで一時的に延期する。
-
-   ```sql
-   UPDATE sources SET next_fetch_at = 4102444800
-   WHERE status = 'active' AND NOT EXISTS (
-     SELECT 1 FROM fetch_jobs WHERE status IN ('pending', 'sent', 'running')
-   );
-   ```
-
-   未完了の取得ジョブがあると更新されない。毎時の `tick` で既存ジョブを処理し、完了後にSQLを再実行する。
-   全購読先（`active`）の `next_fetch_at` が指定値になったことを確認する。
-
-2. 毎時の `tick` で判定ジョブを再送し、期限切れの要約を回収する。`recommendation_jobs` が空になり、
-   `article_summaries` の `queued` と `running` がともに0件になってからCronを止める。
-   Queueの残件と処理中の実行がなくなったらconsumerを止め、D1に未完了のジョブがないことを再確認する。
-   残っていればconsumerとCronを再開し、この手順を繰り返す。
-   移行前の設定別の購読先数、スコアと要約の件数、D1の復元時点を記録する。
-3. D1、app、collectorの順で更新する。collectorの配備で毎時0分のCronとQueue consumerの設定が再適用されるため、次の正時までに停止を確認できる時間帯に配備する。
-   配備直後に両方の停止状態を再確認し、有効になっていれば再び止める。手順4の確認が終わるまで停止を維持する。
-   配備中に `tick` が動いた場合は、期限切れ記事と要約の削除による件数の変化を調べてから移行結果を判定する。
-   途中で失敗した場合は停止を維持し、失敗箇所を修正して再実行する。旧Workerに戻す場合はD1も移行前に戻す。
-4. 全購読先で採点が有効になり、既存の自動要約の `off` と `recommended` の件数、保存済みスコアと要約の件数が変わっていないことを確認する。移行前のスコアには関心事項の版がないため、移行時点の版として引き継ぐ。過去の記事の採点や要約は開始しない。
-5. 旧「すべて掲載」の購読先でも、関心事項が入力されていれば新着記事の採点でAI利用量が増える。管理者のアクセスを許可し、必要に応じて採点を無効にする。
-6. 移行を中止して手順5を経ずに再開する場合も、まず管理者だけにアクセスを許可する。
-   管理者が手順1で控えた4項目を `PUT /api/v1/settings/collection-schedule` で保存し、
-   再試行の待機期限を保ったまま次回取得時刻が再計算されたことを確認する。Queue consumer、Cron、appへのアクセスを再開し、新着記事の処理と日次利用量を確認する。
-
 ## セキュリティ検査の役割分担
 
 GitHub の Dependabot alerts で依存関係の既知の脆弱性を継続監視し、Renovate で npm と GitHub Actions の更新 PR を作成する。PR とリリースの検査には、GitHub Actions
@@ -135,20 +93,17 @@ GitHub の Dependabot alerts で依存関係の既知の脆弱性を継続監視
 
 - 担当: Dependabot alerts
   - 対象・運用: 依存関係の既知の脆弱性を通知。Security and quality の Dependabot alerts で確認
-
 - 担当: Renovate
   - 対象・運用: npm workspaces と GitHub Actions の更新 PR。通常更新は日本時間の土曜8時から翌0時まで、同時に最大10件（既定値）。脆弱性修正は通常のスケジュールと上限を待たない
-
 - 担当: npm audit
   - 対象・運用: 開発専用の依存関係を除き、PR・リリース・週次で検査し、high/critical を失敗とする
-
 - 担当: Semgrep CE
   - 対象・運用: apps / packages のソースコードを PR・リリース・週次で解析
 
 Community Cloud は通常4時間ごとに実行されるため、通常更新の時間帯を広く設ける。実際の PR 作成時刻は実行状況によって変わり、毎週の作成を保証するものではない。Renovate の PR は自動マージせず、CI
 を確認して手動でマージする。GitHub の Dependabot alerts は SHA 固定の GitHub Actions にはアラートを生成しないため、Actions の更新内容は別途確認する。
 
-## Renovate の導入
+## Renovate による自動アップデート
 
 1. [Renovate GitHub App](https://github.com/apps/renovate) を `moz-sec/tayori` にインストールし、Dependabot alerts の読み取り権限を確認する。
 2. GitHub で Dependency graph と Dependabot alerts が有効であることを確認する。Security and quality の Dependabot alerts で npm
@@ -158,35 +113,28 @@ Community Cloud は通常4時間ごとに実行されるため、通常更新の
 4. GitHub Actions 上で npm audit と Semgrep が PR・リリース時に実行されることを確認する。
 5. 上記を確認してから、重複 PR を避けるため GitHub の Dependabot security updates を無効にし、Dependabot alerts は有効のままにする。
 
-Dependabot の通常のバージョン更新設定は削除する。Renovate App が利用可能になるまでは通常更新 PR が作成されない。Dependabot security updates
-は設定ファイルの削除だけでは無効にならないため、移行確認後に設定画面で別途停止する。
+Dependabot の通常のバージョン更新設定は削除する。Renovate App が利用可能になるまでは通常更新 PR が作成されない。
 
 ## 実行条件と合格基準
 
 - ワークフロー / ジョブ: PR title / Conventional Commits
   - 条件: PRの作成、再オープン、追加のpush、編集
   - 合格基準: 許可したtypeに任意のscopeと `!` が続き、半角コロンと半角スペースの後に変更内容がある
-
 - ワークフロー / ジョブ: CI / Workflow lockfile
   - 条件: main向けPR、手動
   - 合格基準: gh actions-lock --verifyで全Workflowの依存関係と参照元を検証できる
-
 - ワークフロー / ジョブ: CI / Format, lint, test and build
   - 条件: main向けPR、手動
   - 合格基準: npm ci、整形の確認、lint、型チェック、既存テスト、両Workerのビルドが成功
-
 - ワークフロー / ジョブ: Preview
   - 条件: mainへの対象ファイルを含むpush（対象は `.github/workflows/preview.yml` を参照）
   - 合格基準: 型チェック、テスト、collectorのビルド後、プレビューD1 migration、app Previewと専用collector Workerの配備が成功
-
 - ワークフロー / ジョブ: Security / Dependency audit
   - 条件: main向けPR、手動、リリースからの呼び出し、および毎週月曜09:23 JST
   - 合格基準: 開発専用の依存関係を除くnpm auditでhigh/criticalがない
-
 - ワークフロー / ジョブ: Security / Semgrep
   - 条件: main向けPR、手動、リリースからの呼び出し、および毎週月曜09:23 JST
   - 合格基準: p/defaultの静的解析で検出がなく、解析エラーもない
-
 - ワークフロー / ジョブ: Release
   - 条件: vX.Y.Zタグのpush
   - 合格基準: main所属確認、Security、型チェック、テスト、ビルド成功後に本番へ反映
@@ -214,10 +162,6 @@ Node.jsのバージョンは `.nvmrc`、実行環境は各ワークフローの�
 - 同一PR・同一ブランチの古い実行をキャンセルし、各ジョブに時間制限を設ける。
 
 ## 運用と限界
-
-GitHub に反映した後、Actions の初回実行を確認する。マージを制限する場合は、リポジトリの Rulesets または Branch protection で `Workflow lockfile`、
-`Test and build`、`Dependency audit`、`Semgrep` を必須チェックに設定する。ワークフローを追加しただけでは、チェックに失敗してもマージは止まらない。利用できる保護機能と Actions
-の実行枠は契約によって異なる。
 
 ### Workflow lockfileの更新
 
