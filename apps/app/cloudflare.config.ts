@@ -6,6 +6,7 @@ import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 export default defineConfig(({ isPreview, mode }) => {
   const preview = isPreview || mode === "preview";
+  const hostname = process.env.TAYORI_APP_HOSTNAME;
   const queueName = preview ? "tayori-preview-jobs" : "tayori-jobs";
 
   return {
@@ -23,7 +24,7 @@ export default defineConfig(({ isPreview, mode }) => {
             },
           }
         : {
-            domains: [{ hostname: "tayori.moz-sec.com", production: true, previews: true }],
+            domains: hostname ? [{ hostname, production: true, previews: true }] : [],
             workersDev: false,
             previewUrls: false,
             observability: {
@@ -47,8 +48,8 @@ export default defineConfig(({ isPreview, mode }) => {
               : process.env.TAYORI_D1_DATABASE_ID) ?? "00000000-0000-4000-8000-000000000001",
         }),
         JOBS: bindings.queue<QueueMessage>({ name: queueName }),
-        ACCESS_TEAM_DOMAIN: bindings.secret(),
-        ACCESS_AUD: bindings.secret(),
+        ACCESS_TEAM_DOMAIN: bindings.text(process.env.ACCESS_TEAM_DOMAIN ?? ""),
+        ACCESS_AUD: bindings.text(process.env.ACCESS_AUD ?? ""),
         ALLOWED_EMAIL: bindings.secret(),
       },
     },

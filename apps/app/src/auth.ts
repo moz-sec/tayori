@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, errors, jwtVerify } from "jose";
+import { createRemoteJWKSet, errors, jwtVerify, type JWTVerifyGetKey } from "jose";
 
 type AccessBinding = Pick<Env, "ACCESS_TEAM_DOMAIN" | "ACCESS_AUD" | "ALLOWED_EMAIL">;
 
@@ -31,23 +31,20 @@ export async function authenticate(request: Request, env: AccessBinding): Promis
 
   try {
     const jwks = getJwks(issuerUrl);
-    const { payload } = await jwtVerify(
-      token,
-      async (header, jws) => {
-        try {
-          return await jwks(header, jws);
-        } catch (error) {
-          // Network and HTTP failures do not always have a specific jose error type.
-          throw new KeyResolutionError("Access key resolution failed", { cause: error });
-        }
-      },
-      {
-        algorithms: ["RS256"],
-        issuer: issuerUrl,
-        audience,
-        clockTolerance: 5,
-      },
-    );
+    const resolveKey: JWTVerifyGetKey = async (header, jws) => {
+      try {
+        return await jwks(header, jws);
+      } catch (error) {
+        // Network and HTTP failures do not always have a specific jose error type.
+        throw new KeyResolutionError("Access key resolution failed", { cause: error });
+      }
+    };
+    const { payload } = await jwtVerify(token, resolveKey, {
+      algorithms: ["RS256"],
+      issuer: issuerUrl,
+      audience,
+      clockTolerance: 5,
+    });
     if (typeof payload.email !== "string") {
       return invalidToken("email_missing_or_invalid");
     }
