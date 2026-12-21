@@ -114,5 +114,8 @@ jobs:
             else .[0].id end' <<< "$releases")
           if [[ -n "$id" ]]; then
             [[ "$(gh api "$api/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" == "$GITHUB_SHA" ]]
-            gh api --method PATCH "$api/releases/$id" -F draft=false --silent
+            payload=$(gh api --method POST "$api/releases/generate-notes" -f tag_name="$RELEASE_TAG" |
+              jq -ce 'if .body | strings | test("\\S") then {body, draft: false}
+                      else error("Empty release notes") end')
+            gh api --method PATCH "$api/releases/$id" --input - --silent <<< "$payload"
           fi
