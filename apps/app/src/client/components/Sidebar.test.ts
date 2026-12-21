@@ -8,6 +8,7 @@ const source: Source = {
   id: "s1",
   generation: 1,
   scoringEnabled: false,
+  isPublic: false,
   autoSummary: "off",
   folderId: null,
   title: "Feed",

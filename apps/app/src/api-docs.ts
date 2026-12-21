@@ -21,6 +21,7 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
   const SourceSchema = z.object({
     id: z.string(),
     scoringEnabled: z.boolean(),
+    isPublic: z.boolean(),
     autoSummary: z.enum(AUTO_SUMMARY_MODES),
     generation: z.number().int().min(1),
     folderId: z.string().nullable(),
@@ -354,6 +355,12 @@ export function registerApiOperations(registry: OpenAPIRegistry) {
       body: z.object({
         url: z.string().url().max(2048).optional(),
         ...aiSettings,
+        isPublic: z
+          .boolean()
+          .optional()
+          .describe(
+            "公開する場合は、確認した購読先のURLをurlに、世代番号をexpectedGenerationに指定します。",
+          ),
         expectedGeneration: z
           .number()
           .int()

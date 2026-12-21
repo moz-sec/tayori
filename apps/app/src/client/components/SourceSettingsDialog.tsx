@@ -56,6 +56,7 @@ export function SourceSettingsDialog({
     scoringEnabled: source.scoringEnabled,
     autoSummary: source.autoSummary,
   });
+  const [isPublic, setIsPublic] = useState(source.isPublic);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [archiveAccepted, setArchiveAccepted] = useState(false);
   const [error, setError] = useState("");
@@ -79,9 +80,12 @@ export function SourceSettingsDialog({
               method: "PATCH",
               body: JSON.stringify({
                 ...aiSettings,
+                ...(isPublic !== source.isPublic && url.trim() === source.url ? { isPublic } : {}),
                 expectedGeneration: source.generation,
                 ...(title.trim() !== source.title ? { title: title.trim() } : {}),
-                ...(url.trim() !== source.url ? { url: url.trim() } : {}),
+                ...(url.trim() !== source.url || (isPublic && !source.isPublic)
+                  ? { url: url.trim() }
+                  : {}),
                 folderId: folderId || null,
               }),
             },
@@ -192,6 +196,22 @@ export function SourceSettingsDialog({
               </select>
             </label>
             <SourceAiSettings value={aiSettings} onChange={setAiSettings} />
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                name="isPublic"
+                className="checkbox checkbox-sm mt-0.5"
+                disabled={url.trim() !== source.url}
+                checked={url.trim() === source.url && isPublic}
+                onChange={(event) => setIsPublic(event.currentTarget.checked)}
+              />
+              この購読先を公開する
+            </label>
+            <p className="text-sm text-base-content/70">
+              {url.trim() !== source.url
+                ? "URLを変更すると非公開に戻ります。"
+                : "表示名、親を含むフォルダ名、記事のタイトルとリンク、AI要約、Clefスコアを誰でも閲覧できます。配信元の利用条件を確認し、認証や秘密のURLが必要な購読先は公開しないでください。"}
+            </p>
             <button className="btn btn-primary" type="submit">
               {pending ? "処理中…" : "保存"}
             </button>

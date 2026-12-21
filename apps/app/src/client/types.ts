@@ -14,6 +14,7 @@ export interface Source {
   id: string;
   generation: number;
   scoringEnabled: boolean;
+  isPublic: boolean;
   autoSummary: AutoSummaryMode;
   siteUrl?: string | null;
   folderId: string | null;

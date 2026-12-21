@@ -5,7 +5,7 @@ test.beforeEach(async ({ request, page }) => {
     headers: { Origin: "http://127.0.0.1:4173" },
   });
   expect(reset.ok(), await reset.text()).toBeTruthy();
-  await page.goto("/");
+  await page.goto("/app");
   await expect(page.locator("article")).toHaveCount(50);
   await expect(page.getByRole("button", { name: "親フォルダを展開", exact: true })).toBeVisible();
   await expect(
@@ -209,7 +209,7 @@ test("購読の登録・編集・移動・確認付き解除と既存記事の�
   await expect(
     edited.getByRole("button", { name: "確認して購読解除", exact: true }),
   ).toBeDisabled();
-  await edited.getByRole("checkbox").check();
+  await edited.getByRole("checkbox", { name: "の購読を解除します" }).check();
   await edited.getByRole("button", { name: "確認して購読解除", exact: true }).click();
   await expect(edited).not.toBeVisible();
   await expect(settings).toHaveCount(0);
@@ -561,7 +561,7 @@ test("画面復帰で別端末変更を反映しダイアログからフォー�
   await page.clock.install();
   await page.clock.fastForward(4_000);
   const other = await context.newPage();
-  await other.goto("/");
+  await other.goto("/app");
   await other.bringToFront();
   const update = await request.patch("/api/v1/sources/seed-source", {
     headers: { Origin: "http://127.0.0.1:4173" },
@@ -811,7 +811,7 @@ test("フォルダの一括要約は未依頼の読み込み済み記事だけ�
     submitted.push(url.pathname.split("/").at(-2)!);
     await route.fulfill({ status: 202, json: { data: { status: "queued" } } });
   });
-  await page.goto("/?folderId=parent");
+  await page.goto("/app?folderId=parent");
   await expect(page.locator("article")).toHaveCount(50);
   await page.getByRole("button", { name: "一括要約" }).click();
   await expect(page.getByRole("button", { name: "5件の要約を依頼" })).toBeVisible();
@@ -826,7 +826,7 @@ test("フォルダの一括要約は未依頼の読み込み済み記事だけ�
 });
 
 test("購読先で追加読み込みした記事を選択して一括要約を依頼できる", async ({ page }) => {
-  await page.goto("/?sourceId=seed-source");
+  await page.goto("/app?sourceId=seed-source");
   await page.getByRole("button", { name: "さらに読み込む" }).click();
   await expect(page.locator("article")).toHaveCount(55);
   await page.getByRole("checkbox", { name: "「テスト記事 53」を選択" }).check();
@@ -840,7 +840,7 @@ test("購読先で追加読み込みした記事を選択して一括要約を�
 });
 
 test("一括要約は依頼済みを除外し、日次上限で送信を止める", async ({ page }) => {
-  await page.goto("/?sourceId=seed-source");
+  await page.goto("/app?sourceId=seed-source");
   let calls = 0;
   await page.route("**/api/v1/articles/*/summary*", async (route) => {
     calls++;
@@ -857,7 +857,7 @@ test("一括要約は依頼済みを除外し、日次上限で送信を止め�
 });
 
 test("一括要約を中止すると送信中の記事までで止まる", async ({ page }) => {
-  await page.goto("/?folderId=child");
+  await page.goto("/app?folderId=child");
   let calls = 0;
   let resume!: () => void;
   const pause = new Promise<void>((resolve) => {
@@ -875,4 +875,43 @@ test("一括要約を中止すると送信中の記事までで止まる", async
   resume();
   await expect(page.getByText(/1件を受け付けました。残りの依頼を中止/)).toBeVisible();
   expect(calls).toBe(1);
+});
+
+test("購読設定で公開した記事だけをログインなしで閲覧できる", async ({ page, request }) => {
+  const settings = page.getByRole("button", { name: "テスト購読の購読設定" });
+  await settings.click();
+  const publish = page.getByLabel("この購読先を公開する");
+  await expect(publish).not.toBeChecked();
+  await publish.check();
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "テスト購読", exact: true })).toHaveCount(0);
+  await settings.click();
+  await expect(publish).toBeChecked();
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "ログイン" })).toHaveAttribute("href", "/app");
+  await expect(page.locator("article")).toHaveCount(30);
+  await expect(page.getByText("未読", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "おすすめ" }).click();
+  await expect(page.getByText("表示できる記事はありません。")).toBeVisible();
+  await page.getByRole("button", { name: "すべての記事" }).click();
+  await page.getByRole("combobox").selectOption("folderId=parent");
+  await page.getByRole("button", { name: "さらに読み込む" }).click();
+  await expect(page.locator("article")).toHaveCount(55);
+  await page.getByRole("combobox").selectOption("sourceId=seed-source");
+  await expect(page.locator("article")).toHaveCount(30);
+  await page.route("https://tayori.invalid/**", (route) => route.fulfill({ body: "記事" }));
+  const popup = page.waitForEvent("popup");
+  await page.getByRole("link", { name: "テスト記事 01" }).click();
+  await (await popup).close();
+  expect((await (await request.get("/api/v1/articles/article-01")).json()).data.read).toBe(false);
+  expect(
+    (
+      await request.patch("/api/v1/sources/seed-source", {
+        headers: { Origin: "http://127.0.0.1:4173" },
+        data: { isPublic: false },
+      })
+    ).ok(),
+  ).toBeTruthy();
+  await page.reload();
+  await expect(page.getByText("表示できる記事はありません。")).toBeVisible();
 });

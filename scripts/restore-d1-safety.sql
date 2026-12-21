@@ -4,4 +4,4 @@ UPDATE fetch_jobs
 SET status = 'failed', lease_until = NULL, completed_at = unixepoch()
 WHERE status IN ('pending', 'sent', 'running');
 UPDATE sources
-SET generation = MAX(generation, COALESCE((SELECT MAX(generation) FROM fetch_jobs WHERE source_id = sources.id), generation)) + 1;
+SET is_public = 0, generation = MAX(generation, COALESCE((SELECT MAX(generation) FROM fetch_jobs WHERE source_id = sources.id), generation)) + 1;

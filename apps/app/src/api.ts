@@ -23,6 +23,7 @@ import { classifyD1QuotaError, secondsUntilNextUtcDay } from "@tayori/shared/d1-
 import { dispatchFetchJob } from "@tayori/shared/fetch-jobs";
 import { loadCollectionSchedule } from "@tayori/shared/collection-schedule";
 import { collectionSettingsApi } from "./collection-settings-api";
+import { canPublishUrl } from "./public-url";
 import { authenticate } from "./auth";
 import { registerApiOperations } from "./api-docs";
 import { apiErrorCategory } from "./api-error-category";
@@ -48,6 +49,7 @@ type SourceRow = {
   title_is_custom: number;
   scoring_enabled: number;
   auto_summary: AutoSummaryMode;
+  is_public: number;
   site_url: string | null;
   normalized_url: string;
   status: "active" | "archived";
@@ -327,7 +329,7 @@ api.get("/sources", async (c) => {
        WHERE a.read_at IS NULL AND (a.expires_at > ? OR a.starred = 1 OR a.read_later = 1)
        GROUP BY k.source_id
      )
-     SELECT s.id, s.generation, s.scoring_enabled, s.auto_summary, s.folder_id, s.title, s.site_url, s.normalized_url, s.status, s.interval_minutes,
+     SELECT s.id, s.generation, s.scoring_enabled, s.auto_summary, s.is_public, s.folder_id, s.title, s.site_url, s.normalized_url, s.status, s.interval_minutes,
        s.next_fetch_at, s.last_checked_at, s.last_success_at, s.last_error_code, s.consecutive_failures,
        COALESCE(u.unread_count, 0) AS unread_count
      FROM sources s LEFT JOIN unread u ON u.source_id = s.id
@@ -400,6 +402,15 @@ api.patch("/sources/:id", async (c) => {
   const { scoringEnabled, autoSummary } = readAiSettings(body, current);
   const titleIsCustom = body.title === undefined ? current.title_is_custom : 1;
   const url = body.url === undefined ? current.normalized_url : readFeedUrl(body.url);
+  if (body.isPublic !== undefined && typeof body.isPublic !== "boolean")
+    throw new ApiError(400, "INVALID_VISIBILITY");
+  const isPublic = body.isPublic ?? current.is_public === 1;
+  if (body.isPublic === true) {
+    // A restored D1 snapshot can reuse a generation for a different feed.
+    if (body.url === undefined || !canPublishUrl(url))
+      throw new ApiError(400, "INVALID_PUBLIC_FEED");
+    if (url !== current.normalized_url) throw new ApiError(409, "SOURCE_VERSION_CONFLICT");
+  }
   if (url !== current.normalized_url) {
     const now = unixNow();
     const { storedValue } = await loadCollectionSchedule(c.env.DB);
@@ -442,7 +453,7 @@ api.patch("/sources/:id", async (c) => {
     await enqueueInitialFetch(c.env.DB, c.env.JOBS, id, current.generation + 1);
   } else {
     const updated = await c.env.DB.prepare(
-      "UPDATE sources SET folder_id = ?, status = ?, title = ?, title_is_custom = ?, scoring_enabled = ?, auto_summary = ?, generation = generation + 1 WHERE id = ? AND generation = ?",
+      "UPDATE sources SET folder_id = ?, status = ?, title = ?, title_is_custom = ?, scoring_enabled = ?, auto_summary = ?, is_public = ?, generation = generation + 1 WHERE id = ? AND generation = ? AND normalized_url = ?",
     )
       .bind(
         folderId,
@@ -451,8 +462,10 @@ api.patch("/sources/:id", async (c) => {
         titleIsCustom,
         scoringEnabled,
         autoSummary,
+        Number(isPublic),
         id,
         expectedGeneration,
+        current.normalized_url,
       )
       .run();
     if (!updated.meta.changes) throw new ApiError(409, "SOURCE_VERSION_CONFLICT");
@@ -465,7 +478,7 @@ api.patch("/sources/:id", async (c) => {
 
 api.delete("/sources/:id", async (c) => {
   const result = await c.env.DB.prepare(
-    "UPDATE sources SET status = 'archived', generation = generation + 1 WHERE id = ? AND status != 'archived'",
+    "UPDATE sources SET status = 'archived', is_public = 0, generation = generation + 1 WHERE id = ? AND status != 'archived'",
   )
     .bind(c.req.param("id"))
     .run();
@@ -1056,6 +1069,7 @@ function sourceDto(row: SourceRow) {
     generation: row.generation,
     scoringEnabled: Boolean(row.scoring_enabled),
     autoSummary: row.auto_summary,
+    isPublic: row.is_public === 1,
     folderId: row.folder_id,
     title: row.title,
     siteUrl: row.site_url,

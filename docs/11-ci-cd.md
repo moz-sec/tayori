@@ -242,6 +242,20 @@ Preview用の `DB` には `cloudflare.config.ts` のPreviewモードで `tayori-
 | Variable | `TAYORI_APP_HOSTNAME`   | 本番の公開ホスト名（例：`reader.example.com`） |
 | Secret   | `CLOUDFLARE_API_TOKEN`  | 本番用API Token                                |
 
+#### 公開画面への切り替え
+
+本番とPreviewには既存の `tayori-app` を使う。公開用のWorker、ホスト名、GitHub Secretsは追加しない。
+[WorkersのAccess設定](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)と
+[パスごとの適用範囲](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/)を確認し、次の順に切り替える。
+
+1. Worker全体の認証を維持したまま、Previewでマイグレーションと配備を行う。未認証で `/` や公開APIを開けないこと、認証後に公開画面と本人用画面を利用できることを確認する。
+2. 本番のホスト名（`TAYORI_APP_HOSTNAME`）で `/app` と `/api/v1` をそれぞれ配下も含めて同じAccessアプリの保護対象にし、本人だけを許可する。
+   本番の `ACCESS_AUD` をそのアプリのAUDに合わせる。PreviewにはPreviewを保護するアプリのAUDを使う。
+3. 本番のD1に `0009_public_sources.sql` まで適用して配備する。Accessのログで各パスに意図したポリシーが適用され、本人が記事を取得して設定を保存できることを確認する。
+4. Worker単位のAccessの対象を「WorkerのプレビューURL」に絞る。未認証のブラウザーで本番の `/` と `/api/public/articles` を閲覧できることを確認する。
+   `/app`、`/api/v1/sources`、Previewの全経路には認証が必要なこと、workers.devから直接アクセスできないことを確認する。
+5. 保護範囲に問題があれば、Worker単位の対象を本番とPreviewの両方に戻す。確認が終わるまで購読先は非公開のままにする。
+
 #### Cloudflare Accessの認証設定
 
 preview と production の各 Environment で **Environment variables** に `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を登録する。

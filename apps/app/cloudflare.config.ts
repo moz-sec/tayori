@@ -40,6 +40,10 @@ export default defineConfig(({ isPreview, mode }) => {
         runWorkerFirst: ["/api/*"],
       },
       env: {
+        PUBLIC_READS: bindings.rateLimit({
+          namespace: preview ? "106" : "105",
+          simple: { limit: 120, period: 60 },
+        }),
         DB: bindings.d1({
           name: preview ? "tayori-preview-db" : "tayori-db",
           id:

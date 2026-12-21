@@ -6,10 +6,12 @@ Cloudflareの制限値は[無料枠・運用設計](07-operations.md)、配備�
 
 ```mermaid
 flowchart LR
+    R["閲覧者"] -->|"/ と /api/public/*"| W
+    R -->|"ログイン /app"| A
     U["本人のPC / スマートフォン"] --> A["Cloudflare Access"]
     subgraph CF["Cloudflare / Free前提"]
-        A --> W["tayori-app Worker
-認証・Hono API"]
+        A -->|"/app と /api/v1/*"| W["tayori-app Worker
+公開API・本人用API"]
         W --> S["Static Assets
 React + daisyUI"]
         W <--> D[("D1
@@ -36,9 +38,11 @@ tick / fetch"]
 | Queues: tayori-jobs     | tick / fetchメッセージ。本文を入れない                         |
 | Cloudflare Access       | 通信元を制限                                                   |
 
-Web UI と API は同じオリジンで提供する。
+単一の `tayori-app` で公開画面と本人用画面を提供する。記事の見出し、リンク、日時の表示は共用する。
+Workerはパスに応じてAPIを振り分ける。公開APIにはD1とレート制限の仕組みだけを渡し、ジョブを送るQueueや認証情報は渡さない。
+D1の接続自体には書き込み権限がある。公開APIは専用のSELECT文だけを使い、管理APIを登録しない。
 Workers Static Assets を使い、Pages には配置しない。
-API はすべてのリクエストで Access JWT を検証する。
+本人用のAPIはリクエストごとにAccess JWTを検証する。
 workers.dev 上の静的アセット自体は Access で保護されない可能性があるため、公開前に Access で保護したカスタムホスト名を用意する。
 併せて workers.dev 経路を無効化するか保護し、Preview URLを含む直接アクセス可能な経路でも保護を確認する。
 
@@ -94,13 +98,13 @@ HTTP(S)の公開URLのみ。URLとリダイレクト先を検証し、認証付�
 
 ## 6. 認証と公開経路
 
-AccessでUIとAPI全体を保護する方針。メールPINを初期候補とする。API Workerは署名・issuer・audience・期限・本人の識別を確認し、未設定/無効時は拒否する。実環境の設定と保護範囲は未確認。
+本番では `/` と `/api/public/*` を公開する。Cloudflare Accessで本番の `/app` と `/api/v1`（いずれも配下を含む）、Previewの全パスを保護する。API Workerは署名・issuer・audience・期限・本人の識別を確認し、未設定/無効時は拒否する。実環境の設定と保護範囲は未確認。
 検証済みのプラットフォームidentity機能を使う場合も同じ受け入れ条件を満たす。
 
-静的アセットはWorkerを経由せず配信し、APIのみWorkerで認証する。静的アセットを含む公開経路のAccess保護は別途確認する。collectorのHTTP公開は無効化し、public
+静的アセットはWorkerを経由せず配信し、本人用APIはWorkerでも認証する。静的アセットを含む公開経路のAccess保護は別途確認する。collectorのHTTP公開は無効化し、public
 route・workers.dev・preview経由の収集起動を作らない。
 
-Cookie認証の更新APIは同一Origin確認、JSON Content-Type、CSRF対策を実施。APIレスポンスはprivate/no-store。秘密鍵・APIトークンをブラウザへ渡さない。
+Cookie認証の更新APIは同一Origin確認、JSON Content-Type、CSRF対策を実施。本人用のAPIレスポンスはprivate/no-store。秘密鍵・APIトークンをブラウザへ渡さない。
 
 ## 7. おすすめと記事のAI要約
 

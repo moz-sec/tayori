@@ -1,4 +1,4 @@
-import { api } from "../src/api";
+import worker from "../src/index";
 
 const migrations = import.meta.glob<string>("../../../migrations/*.sql", {
   query: "?raw",
@@ -99,6 +99,13 @@ export default {
           "UPDATE articles SET recommendation='rejected', clef_score=0.69 WHERE id='article-55'",
         ),
       );
+      if (url.searchParams.has("summary")) {
+        statements.push(
+          env.DB.prepare(
+            "INSERT INTO article_summaries (article_id,status,summary,requested_at) VALUES ('article-01','done','この記事では、RSSの仕組みと購読方法を紹介しています。',unixepoch())",
+          ),
+        );
+      }
       statements.push(
         env.DB.prepare("INSERT INTO app_state(key,value) VALUES ('interests','クラウドの新機能')"),
       );
@@ -110,6 +117,6 @@ export default {
       await env.DB.batch(statements);
       return Response.json({ ok: true });
     }
-    return api.fetch(request, env, ctx);
+    return worker.fetch(request, env, ctx);
   },
 };
